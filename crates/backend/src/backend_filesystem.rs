@@ -348,6 +348,12 @@ impl BackendState {
                         instance.stats.mark_changed(&path);
                         self.send.send(instance.create_modify_message());
                     }
+                } else if file_name == "mod_profiles_v1.json" {
+                    if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                        instance.mod_profiles.mark_changed(&path);
+                        let profiles = crate::mod_profiles::sanitize_instance_mod_profiles(instance);
+                        self.send.send(bridge::message::MessageToFrontend::ModProfilesUpdated { id, profiles });
+                    }
                 } else if file_name == ".minecraft"
                     && let Some(instance) = self.instance_state.write().instances.get_mut(id)
                 {

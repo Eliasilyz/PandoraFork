@@ -3685,6 +3685,41 @@ ru = "Ошибка обновления мода"
 fr = "Erreur lors de la mise à jour du mod"
 it = "Errore durante l'aggiornamento del mod"
 
+[instance.content.mod_profiles.label]
+en = "Profile"
+[instance.content.mod_profiles.all_mods]
+en = "All Mods"
+[instance.content.mod_profiles.custom]
+en = "Custom"
+[instance.content.mod_profiles.loading]
+en = "Loading..."
+[instance.content.mod_profiles.reset_all]
+en = "Reset to All Mods (Enable All)"
+[instance.content.mod_profiles.save_new]
+en = "Save Current as New Profile..."
+[instance.content.mod_profiles.rename_active]
+en = "Rename Active Profile..."
+[instance.content.mod_profiles.delete_active]
+en = "Delete Active Profile"
+[instance.content.mod_profiles.create_title]
+en = "Save Mod Profile"
+[instance.content.mod_profiles.rename_title]
+en = "Rename Mod Profile"
+[instance.content.mod_profiles.name_label]
+en = "Profile Name"
+[instance.content.mod_profiles.name_placeholder]
+en = "e.g. PvP, Building, Vanilla+"
+[instance.content.mod_profiles.name_empty]
+en = "Profile name cannot be empty."
+[instance.content.mod_profiles.name_duplicate]
+en = "A profile with this name already exists."
+[instance.content.mod_profiles.delete_title]
+en = "Delete Mod Profile '${name: &str}'?"
+[instance.content.mod_profiles.delete_body]
+en = "Deleting this profile only removes the saved profile. No mods will be deleted, and your currently enabled and disabled mods will stay unchanged."
+[instance.content.mod_profiles.delete_confirm]
+en = "Delete Profile"
+
 [instance.content.change_version.title]
 en = "Change version of ${name: &str}"
 tr = "${name: &str} sürümünü değiştir"

@@ -17,6 +17,7 @@ pub mod java_runtimes;
 pub mod loader;
 pub mod maven;
 pub mod minecraft_profile;
+pub mod mod_profiles;
 pub mod modification;
 pub mod modrinth;
 pub mod mrpack;

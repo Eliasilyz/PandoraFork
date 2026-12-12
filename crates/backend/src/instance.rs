@@ -13,7 +13,7 @@ use command::PandoraProcess;
 use enum_map::EnumMap;
 use futures::FutureExt;
 use rustc_hash::FxHashSet;
-use schema::{auxiliary::{AuxDisabledChildren, AuxiliaryContentMeta}, instance::InstanceConfiguration, loader::Loader, unique_bytes::UniqueBytes};
+use schema::{auxiliary::{AuxDisabledChildren, AuxiliaryContentMeta}, instance::InstanceConfiguration, loader::Loader, mod_profiles::ModProfiles, unique_bytes::UniqueBytes};
 use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator;
 use thiserror::Error;
@@ -33,6 +33,8 @@ pub struct Instance {
     pub icon: Option<UniqueBytes>,
     pub configuration: Persistent<InstanceConfiguration>,
     pub stats: Persistent<InstanceStats>,
+    pub mod_profiles: Persistent<ModProfiles>,
+    pub mod_profile_lock: Arc<tokio::sync::Mutex<()>>,
 
     pub launch_keepalive: Option<KeepAliveHandle>,
     pub processes: Vec<PandoraProcess>,
@@ -153,6 +155,7 @@ impl Instance {
         self.root_path = path.into();
         self.configuration = Persistent::load_or(path.join("info_v1.json").into(), self.configuration.get().clone());
         self.stats = Persistent::load_or(path.join("stats_v1.json").into(), self.stats.get().clone());
+        self.mod_profiles = Persistent::load_or(path.join("mod_profiles_v1.json").into(), self.mod_profiles.get().clone());
 
         let mut dot_minecraft_path = path.to_owned();
         dot_minecraft_path.push(".minecraft");
@@ -815,6 +818,7 @@ impl Instance {
             Persistent::try_load(info_path.clone())?
         };
         let stats = Persistent::load(path.join("stats_v1.json").into());
+        let mod_profiles = Persistent::load(path.join("mod_profiles_v1.json").into());
 
         let mut dot_minecraft_path = path.to_owned();
         dot_minecraft_path.push(".minecraft");
@@ -839,6 +843,8 @@ impl Instance {
             icon,
             configuration: instance_info,
             stats,
+            mod_profiles,
+            mod_profile_lock: Arc::new(tokio::sync::Mutex::new(())),
 
             launch_keepalive: None,
             processes: Vec::new(),
@@ -947,6 +953,7 @@ impl Instance {
         self.root_path = new.root_path;
         self.name = new.name;
         self.configuration = new.configuration;
+        self.mod_profiles = new.mod_profiles;
     }
 
     pub fn update_session(&mut self) {

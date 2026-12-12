@@ -6,7 +6,7 @@ use schema::{
     backend_config::{BackendConfig, ProxyConfig}, instance::{
         InstanceConfiguration, InstanceJvmBinaryConfiguration, InstanceJvmFlagsConfiguration,
         InstanceLinuxWrapperConfiguration, InstanceMemoryConfiguration, InstanceSystemLibrariesConfiguration, InstanceWrapperCommandConfiguration, UpdateChannel,
-    }, loader::Loader, minecraft_profile::{MinecraftProfileCape, SkinVariant}, pandora_update::UpdatePrompt, quickplay::QuickplayPreset, unique_bytes::UniqueBytes
+    }, loader::Loader, minecraft_profile::{MinecraftProfileCape, SkinVariant}, mod_profiles::{ModProfileId, ModProfiles}, pandora_update::UpdatePrompt, quickplay::QuickplayPreset, unique_bytes::UniqueBytes
 };
 use ustr::Ustr;
 use uuid::Uuid;
@@ -175,6 +175,26 @@ pub enum MessageToBackend {
     RequestLoadContentFolder {
         id: InstanceID,
         content_folder: ContentFolder,
+    },
+    RequestLoadModProfiles {
+        id: InstanceID,
+    },
+    CreateModProfile {
+        id: InstanceID,
+        name: Arc<str>,
+    },
+    DeleteModProfile {
+        id: InstanceID,
+        profile_id: ModProfileId,
+    },
+    RenameModProfile {
+        id: InstanceID,
+        profile_id: ModProfileId,
+        name: Arc<str>,
+    },
+    ActivateModProfile {
+        id: InstanceID,
+        profile_id: Option<ModProfileId>,
     },
     SetContentEnabled {
         id: InstanceID,
@@ -383,6 +403,10 @@ pub enum MessageToFrontend {
         id: InstanceID,
         content_folder: ContentFolder,
         content: Arc<[InstanceContentSummary]>,
+    },
+    ModProfilesUpdated {
+        id: InstanceID,
+        profiles: ModProfiles,
     },
     AddNotification {
         notification_type: BridgeNotificationType,

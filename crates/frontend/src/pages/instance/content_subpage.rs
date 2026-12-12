@@ -1,18 +1,18 @@
 use std::{path::{Path, PathBuf}, sync::Arc};
 
 use bridge::{
-    handle::BackendHandle, install::{ContentDownload, ContentInstall, ContentInstallFile, ContentInstallPath, InstallTarget}, instance::{ContentFolder, InstanceContentSummary, InstanceID}, safe_path::SafePath
+    handle::BackendHandle, install::{ContentDownload, ContentInstall, ContentInstallFile, ContentInstallPath, InstallTarget}, instance::{ContentFolder, InstanceContentSummary, InstanceID}, message::MessageToBackend, safe_path::SafePath
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme as _, IndexPath, Sizable, WindowExt, button::{Button, ButtonVariants, DropdownButton}, h_flex, input::SelectAll, list::{List, ListState}, menu::PopupMenuItem, notification::{Notification, NotificationType}, select::{Select, SelectEvent, SelectState}, switch::Switch, v_flex
+    ActiveTheme as _, Disableable, IndexPath, Sizable, WindowExt, button::{Button, ButtonVariants, DropdownButton}, dialog::Dialog, h_flex, input::{Input, InputEvent, InputState, SelectAll}, list::{List, ListState}, menu::{DropdownMenu, PopupMenuItem}, notification::{Notification, NotificationType}, select::{Select, SelectEvent, SelectState}, switch::Switch, v_flex
 };
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
-use schema::{content::{ContentInstallReason, ContentSource}, curseforge::CurseforgeClassId, loader::Loader, modrinth::ModrinthProjectType};
+use schema::{content::{ContentInstallReason, ContentSource}, curseforge::CurseforgeClassId, loader::Loader, mod_profiles::{ModProfileId, ModProfiles}, modrinth::ModrinthProjectType};
 use ustr::Ustr;
 
-use crate::{component::{content_list::ContentListDelegate, named_dropdown::{NamedDropdown, NamedDropdownItem}}, entity::{DataEntities, instance::{ContentStates, InstanceEntry}}, interface_config::{InstanceContentSortKey, InterfaceConfig, PreferredAddContentSource}, root, ui::PageType};
+use crate::{component::{content_list::ContentListDelegate, named_dropdown::{NamedDropdown, NamedDropdownItem}}, entity::{DataEntities, instance::{ContentStates, InstanceEntry}}, icon::PandoraIcon, interface_config::{InstanceContentSortKey, InterfaceConfig, PreferredAddContentSource}, root, ui::PageType};
 
 pub struct InstanceContentSubpage {
     content_type: ContentType,
@@ -25,6 +25,7 @@ pub struct InstanceContentSubpage {
     content_list: Entity<ListState<ContentListDelegate>>,
     updating: Arc<Mutex<FxHashSet<u64>>>,
     content: Entity<Option<Arc<[InstanceContentSummary]>>>,
+    mod_profiles: Entity<Option<ModProfiles>>,
     sort_dropdown: Entity<SelectState<NamedDropdown<InstanceContentSortKey>>>,
 
     needs_update_check: bool,
@@ -149,6 +150,11 @@ impl InstanceContentSubpage {
 
         let content_folder = content_type.content_folder();
         let content = instance.content[content_folder].clone();
+        let mod_profiles = instance.mod_profiles.clone();
+
+        if matches!(content_type, ContentType::Mods) && mod_profiles.read(cx).is_none() {
+            backend_handle.send(MessageToBackend::RequestLoadModProfiles { id: instance_id });
+        }
 
         let config = InterfaceConfig::get(cx);
         let mut sort_key = content_type.sort_key(config);
@@ -199,6 +205,10 @@ impl InstanceContentSubpage {
             cx.notify();
         }).detach();
 
+        cx.observe(&mod_profiles, |_, _, cx| {
+            cx.notify();
+        }).detach();
+
         cx.subscribe(&sort_dropdown, |this, _, event: &SelectEvent<NamedDropdown<InstanceContentSortKey>>, cx| {
             let SelectEvent::Confirm(Some(sort_key)) = event else {
                 return;
@@ -237,6 +247,7 @@ impl InstanceContentSubpage {
             content_list,
             updating,
             content,
+            mod_profiles,
             sort_dropdown,
             needs_update_check,
             update_count,
@@ -340,6 +351,143 @@ impl Render for InstanceContentSubpage {
 
                     this.item(mr).item(cf).item(file)
                 }))
+            .when(matches!(self.content_type, ContentType::Mods), |this| {
+                let current_profiles = self.mod_profiles.read(cx).clone();
+                let all_mods_enabled = self
+                    .content
+                    .read(cx)
+                    .as_ref()
+                    .map(|items| items.iter().all(|item| item.enabled))
+                    .unwrap_or(true);
+                let active_profile = current_profiles.as_ref().and_then(|profiles| {
+                    profiles.active_profile.and_then(|active_id| {
+                        profiles.find_profile(active_id).map(|p| (active_id, p.name.clone()))
+                    })
+                });
+                let profile_label = if let Some((_, ref name)) = active_profile {
+                    format!("{}: {}", t::instance::content::mod_profiles::label(), name)
+                } else if current_profiles.is_some() {
+                    if all_mods_enabled {
+                        format!("{}: {}", t::instance::content::mod_profiles::label(), t::instance::content::mod_profiles::all_mods())
+                    } else {
+                        format!("{}: {}", t::instance::content::mod_profiles::label(), t::instance::content::mod_profiles::custom())
+                    }
+                } else {
+                    format!("{}: {}", t::instance::content::mod_profiles::label(), t::instance::content::mod_profiles::loading())
+                };
+
+                let instance_id = self.instance;
+                let backend_handle = self.backend_handle.clone();
+                this.child(
+                    Button::new("mod_profiles")
+                        .info()
+                        .compact()
+                        .small()
+                        .icon(PandoraIcon::ChevronDown)
+                        .label(profile_label)
+                        .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _window, _cx| {
+                            let is_all_mods_active = active_profile.is_none() && all_mods_enabled;
+                            let reset_label = if is_all_mods_active {
+                                format!("✓ {}", t::instance::content::mod_profiles::reset_all())
+                            } else {
+                                t::instance::content::mod_profiles::reset_all().to_string()
+                            };
+                            menu = menu.item(PopupMenuItem::new(reset_label).on_click({
+                                let backend_handle = backend_handle.clone();
+                                move |_, _, _| {
+                                    backend_handle.send(MessageToBackend::ActivateModProfile {
+                                        id: instance_id,
+                                        profile_id: None,
+                                    });
+                                }
+                            }));
+
+                            let existing_names: Vec<Arc<str>> = current_profiles
+                                .as_ref()
+                                .map(|p| p.profiles.iter().map(|prof| Arc::clone(&prof.name)).collect())
+                                .unwrap_or_default();
+
+                            if let Some(profiles) = &current_profiles && !profiles.profiles.is_empty() {
+                                menu = menu.separator();
+                                for profile in &profiles.profiles {
+                                    let profile_id = profile.id;
+                                    let is_active = profiles.active_profile == Some(profile_id);
+                                    let item_label = if is_active {
+                                        format!("✓ {}", profile.name)
+                                    } else {
+                                        profile.name.to_string()
+                                    };
+                                    menu = menu.item(PopupMenuItem::new(item_label).on_click({
+                                        let backend_handle = backend_handle.clone();
+                                        move |_, _, _| {
+                                            backend_handle.send(MessageToBackend::ActivateModProfile {
+                                                id: instance_id,
+                                                profile_id: Some(profile_id),
+                                            });
+                                        }
+                                    }));
+                                }
+                            }
+
+                            menu = menu.separator().item(
+                                PopupMenuItem::new(t::instance::content::mod_profiles::save_new())
+                                    .icon(PandoraIcon::Plus)
+                                    .on_click({
+                                        let backend_handle = backend_handle.clone();
+                                        let existing_names = existing_names.clone();
+                                        move |_, window, cx| {
+                                            open_mod_profile_name_modal(
+                                                instance_id,
+                                                None,
+                                                existing_names.clone(),
+                                                backend_handle.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }),
+                            );
+
+                            if let Some((active_id, active_name)) = active_profile.clone() {
+                                menu = menu
+                                    .item(PopupMenuItem::new(t::instance::content::mod_profiles::rename_active()).on_click({
+                                        let backend_handle = backend_handle.clone();
+                                        let existing_names = existing_names.clone();
+                                        let active_name = Arc::clone(&active_name);
+                                        move |_, window, cx| {
+                                            open_mod_profile_name_modal(
+                                                instance_id,
+                                                Some((active_id, active_name.clone())),
+                                                existing_names.clone(),
+                                                backend_handle.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    }))
+                                    .item(
+                                        PopupMenuItem::new(t::instance::content::mod_profiles::delete_active())
+                                            .icon(PandoraIcon::Trash2)
+                                            .on_click({
+                                                let backend_handle = backend_handle.clone();
+                                                move |_, window, cx| {
+                                                    open_delete_mod_profile_modal(
+                                                        instance_id,
+                                                        active_id,
+                                                        active_name.clone(),
+                                                        backend_handle.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            }),
+                                    );
+                            }
+
+                            menu
+                        }),
+                )
+            })
             .when(!self.needs_update_check && self.update_count > 0, |this| {
                 this.child(Button::new("update_all")
                     .label(match self.content_type {
@@ -500,4 +648,215 @@ impl InstanceContentSubpage {
         });
         self._add_from_file_task = Some(add_from_file_task);
     }
+}
+
+struct ModProfileNameModalState {
+    instance_id: InstanceID,
+    renaming: Option<(ModProfileId, Arc<str>)>,
+    existing_names: Vec<Arc<str>>,
+    backend_handle: BackendHandle,
+    name_input_state: Entity<InputState>,
+    validation_error: Option<&'static str>,
+    _input_subscription: Subscription,
+}
+
+impl ModProfileNameModalState {
+    fn validate(&self, raw: &str) -> Option<&'static str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+            return Some(t::instance::content::mod_profiles::name_empty());
+        }
+        let own_name = self.renaming.as_ref().map(|(_, name)| name.trim());
+        let is_duplicate = self.existing_names.iter().any(|existing| {
+            let existing_trimmed = existing.trim();
+            if let Some(own) = own_name && existing_trimmed.eq_ignore_ascii_case(own) {
+                return false;
+            }
+            existing_trimmed.eq_ignore_ascii_case(trimmed)
+        });
+        if is_duplicate {
+            return Some(t::instance::content::mod_profiles::name_duplicate());
+        }
+        None
+    }
+
+    fn submit(&self, window: &mut Window, cx: &mut App) -> bool {
+        let value = self.name_input_state.read(cx).value();
+        if self.validate(value.as_str()).is_some() {
+            return false;
+        }
+
+        let name: Arc<str> = Arc::from(value.as_str().trim());
+        match &self.renaming {
+            Some((profile_id, _)) => {
+                self.backend_handle.send(MessageToBackend::RenameModProfile {
+                    id: self.instance_id,
+                    profile_id: *profile_id,
+                    name,
+                });
+            },
+            None => {
+                self.backend_handle.send(MessageToBackend::CreateModProfile {
+                    id: self.instance_id,
+                    name,
+                });
+            },
+        }
+        window.close_dialog(cx);
+        true
+    }
+
+    fn new(
+        instance_id: InstanceID,
+        renaming: Option<(ModProfileId, Arc<str>)>,
+        existing_names: Vec<Arc<str>>,
+        backend_handle: BackendHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let name_input_state = cx.new(|cx| {
+            let mut state = InputState::new(window, cx)
+                .placeholder(t::instance::content::mod_profiles::name_placeholder());
+            if let Some((_, current_name)) = &renaming {
+                state.set_value(&**current_name, window, cx);
+            }
+            state
+        });
+
+        let _input_subscription = cx.subscribe_in(
+            &name_input_state,
+            window,
+            |this, input_state, event: &InputEvent, window, cx| {
+                let text = input_state.read(cx).value();
+                this.validation_error = this.validate(text.as_str());
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit(window, cx);
+                }
+                cx.notify();
+            },
+        );
+
+        let initial_value = name_input_state.read(cx).value().to_string();
+        let mut state = Self {
+            instance_id,
+            renaming,
+            existing_names,
+            backend_handle,
+            name_input_state,
+            validation_error: None,
+            _input_subscription,
+        };
+        state.validation_error = state.validate(&initial_value);
+        state.name_input_state.update(cx, |input, cx| input.focus(window, cx));
+        state
+    }
+
+    fn render(&mut self, dialog: Dialog, _window: &mut Window, cx: &mut Context<Self>) -> Dialog {
+        let has_error = self.validation_error.is_some();
+        let error_text = self.validation_error;
+
+        let title = if self.renaming.is_some() {
+            t::instance::content::mod_profiles::rename_title()
+        } else {
+            t::instance::content::mod_profiles::create_title()
+        };
+
+        let content = v_flex()
+            .gap_2()
+            .child(crate::labelled(
+                t::instance::content::mod_profiles::name_label(),
+                Input::new(&self.name_input_state)
+                    .when(has_error, |this| this.border_color(cx.theme().danger)),
+            ))
+            .when_some(error_text, |this, err| {
+                this.child(div().text_xs().text_color(cx.theme().danger).child(err))
+            });
+
+        dialog
+            .overlay_closable(true)
+            .title(title)
+            .child(content)
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .w_full()
+                    .child(
+                        Button::new("cancel")
+                            .flex_1()
+                            .label(t::common::cancel())
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("ok")
+                            .flex_1()
+                            .success()
+                            .disabled(has_error)
+                            .label(t::common::ok())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.submit(window, cx);
+                            })),
+                    ),
+            )
+    }
+}
+
+fn open_mod_profile_name_modal(
+    instance_id: InstanceID,
+    renaming: Option<(ModProfileId, Arc<str>)>,
+    existing_names: Vec<Arc<str>>,
+    backend_handle: BackendHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let state = cx.new(|cx| {
+        ModProfileNameModalState::new(instance_id, renaming, existing_names, backend_handle, window, cx)
+    });
+
+    window.open_dialog(cx, move |modal, window, cx| {
+        cx.update_entity(&state, |state, cx| state.render(modal, window, cx))
+    });
+}
+
+fn open_delete_mod_profile_modal(
+    instance_id: InstanceID,
+    profile_id: ModProfileId,
+    profile_name: Arc<str>,
+    backend_handle: BackendHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let title: SharedString = t::instance::content::mod_profiles::delete_title(&profile_name).into();
+    let body: SharedString = t::instance::content::mod_profiles::delete_body().into();
+
+    window.open_dialog(cx, move |dialog, _, _| {
+        let backend_handle = backend_handle.clone();
+        dialog
+            .overlay_closable(true)
+            .title(title.clone())
+            .child(div().line_height(rems(1.3)).child(body.clone()))
+            .footer(
+                h_flex()
+                    .gap_2()
+                    .w_full()
+                    .child(
+                        Button::new("cancel")
+                            .flex_1()
+                            .label(t::common::cancel())
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("delete")
+                            .flex_1()
+                            .danger()
+                            .label(t::instance::content::mod_profiles::delete_confirm())
+                            .on_click(move |_, window, cx| {
+                                backend_handle.send(MessageToBackend::DeleteModProfile {
+                                    id: instance_id,
+                                    profile_id,
+                                });
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
 }

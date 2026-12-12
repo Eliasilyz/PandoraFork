@@ -6,7 +6,7 @@ use bridge::{
 use gpui::{prelude::*, *};
 use gpui_component::select::SelectItem;
 use indexmap::IndexMap;
-use schema::{instance::InstanceConfiguration, unique_bytes::UniqueBytes};
+use schema::{instance::InstanceConfiguration, mod_profiles::ModProfiles, unique_bytes::UniqueBytes};
 
 pub struct InstanceEntries {
     pub entries: IndexMap<InstanceID, Entity<InstanceEntry>>,
@@ -44,6 +44,7 @@ impl InstanceEntries {
                 servers: cx.new(|_| None),
                 content_states,
                 content: enum_map::EnumMap::from_fn(|_| cx.new(|_| None)),
+                mod_profiles: cx.new(|_| None),
                 live_game_output: None,
             };
             instance.title = instance.create_title();
@@ -169,6 +170,19 @@ impl InstanceEntries {
         });
     }
 
+    pub fn set_mod_profiles(entity: &Entity<Self>, id: InstanceID, profiles: ModProfiles, cx: &mut App) {
+        entity.update(cx, |entries, cx| {
+            if let Some(instance) = entries.entries.get_mut(&id) {
+                instance.update(cx, |instance, cx| {
+                    instance.mod_profiles.update(cx, |existing_profiles, cx| {
+                        *existing_profiles = Some(profiles);
+                        cx.notify();
+                    })
+                });
+            }
+        });
+    }
+
     pub fn set_playtime(entity: &Entity<Self>, id: InstanceID, playtime: InstancePlaytime, cx: &mut App) {
         entity.update(cx, |entries, cx| {
             if let Some(instance) = entries.entries.get_mut(&id) {
@@ -210,6 +224,7 @@ pub struct InstanceEntry {
     pub servers: Entity<Option<Arc<[InstanceServerSummary]>>>,
     pub content_states: ContentStates,
     pub content: enum_map::EnumMap<ContentFolder, Entity<Option<Arc<[InstanceContentSummary]>>>>,
+    pub mod_profiles: Entity<Option<ModProfiles>>,
     pub live_game_output: Option<Entity<crate::game_output::GameOutputRoot>>,
 }
 

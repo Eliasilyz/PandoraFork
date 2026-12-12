@@ -89,6 +89,21 @@ impl BackendState {
             MessageToBackend::RequestLoadContentFolder { id, content_folder } => {
                 tokio::task::spawn(Instance::load_content(self.clone(), id, content_folder));
             },
+            MessageToBackend::RequestLoadModProfiles { id } => {
+                self.load_mod_profiles(id);
+            },
+            MessageToBackend::CreateModProfile { id, name } => {
+                tokio::task::spawn(Arc::clone(self).create_mod_profile(id, name));
+            },
+            MessageToBackend::DeleteModProfile { id, profile_id } => {
+                tokio::task::spawn(Arc::clone(self).delete_mod_profile(id, profile_id));
+            },
+            MessageToBackend::RenameModProfile { id, profile_id, name } => {
+                tokio::task::spawn(Arc::clone(self).rename_mod_profile(id, profile_id, name));
+            },
+            MessageToBackend::ActivateModProfile { id, profile_id } => {
+                tokio::task::spawn(Arc::clone(self).activate_mod_profile(id, profile_id));
+            },
             MessageToBackend::CreateInstance { name, version, loader, icon } => {
                 self.create_instance(&name, &version, loader, icon);
             },
@@ -351,6 +366,8 @@ impl BackendState {
 
                 let original_mods_dir = instance.frozen_mods_folder.then(|| instance.root_path.join("original_mods"));
                 let mut original_mod_changes = instance.frozen_mods_folder.then(|| FolderChanges::no_changes());
+                let mut mods_changed = false;
+                let mut mods_had_failure = false;
 
                 for mod_id in mod_ids {
                     if let Some((instance_mod, folder)) = instance.try_get_content(mod_id) {
@@ -370,17 +387,54 @@ impl BackendState {
                         let current_path = relative_path.to_path(folder_path);
                         let new_path = new_relative_path.to_path(folder_path);
 
-                        if std::fs::rename(&current_path, &new_path).is_ok() {
-                            if folder == ContentFolder::Mods && let Some(changes) = &mut original_mod_changes {
-                                changes.dirty_path(relative_path.clone());
-                                changes.dirty_path(new_relative_path);
+                        if std::fs::symlink_metadata(&new_path).is_ok() {
+                            self.send.send_error(format!(
+                                "Unable to toggle '{}': '{}' already exists",
+                                relative_path.as_str(),
+                                new_relative_path.as_str()
+                            ));
+                            if folder == ContentFolder::Mods {
+                                mods_had_failure = true;
                             }
+                            continue;
+                        }
+
+                        match std::fs::rename(&current_path, &new_path) {
+                            Ok(()) => {
+                                if folder == ContentFolder::Mods {
+                                    mods_changed = true;
+                                    if let Some(changes) = &mut original_mod_changes {
+                                        changes.dirty_path(relative_path.clone());
+                                        changes.dirty_path(new_relative_path);
+                                    }
+                                }
+                            },
+                            Err(err) => {
+                                self.send.send_error(format!(
+                                    "Unable to toggle '{}': {}",
+                                    relative_path.as_str(),
+                                    err
+                                ));
+                                if folder == ContentFolder::Mods {
+                                    mods_had_failure = true;
+                                }
+                            },
                         }
                     }
                 }
 
                 if let Some(original_mod_changes) = original_mod_changes {
-                    instance.mark_content_dirty(self, ContentFolder::Mods, original_mod_changes, false);
+                    instance.mark_content_dirty(self, ContentFolder::Mods, original_mod_changes, true);
+                } else if mods_had_failure {
+                    instance.mark_content_dirty(self, ContentFolder::Mods, FolderChanges::all_dirty(), true);
+                }
+
+                if mods_changed && instance.mod_profiles.get().active_profile.is_some() {
+                    instance.mod_profiles.modify(|profiles| {
+                        profiles.active_profile = None;
+                    });
+                    let updated = crate::mod_profiles::sanitize_instance_mod_profiles(instance);
+                    self.send.send(MessageToFrontend::ModProfilesUpdated { id, profiles: updated });
                 }
             },
             MessageToBackend::SetContentChildEnabled { id, content_id: mod_id, child_id, child_name, child_filename, disabled_default, enabled } => {
