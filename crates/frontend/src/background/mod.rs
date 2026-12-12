@@ -311,6 +311,12 @@ pub fn set_game_running(running: bool, cx: &mut App) {
     }
 }
 
+pub fn icons_should_pause(cx: &App) -> bool {
+    cx.try_global::<BackgroundManager>()
+        .is_none_or(|manager| manager.should_pause())
+        || is_app_window_minimized_or_hidden()
+}
+
 pub fn set_window_hidden(hidden: bool, cx: &mut App) {
     if !cx.has_global::<BackgroundManager>() {
         return;

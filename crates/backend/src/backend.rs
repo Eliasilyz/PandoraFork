@@ -1422,15 +1422,25 @@ impl BackendState {
                 instance_info.instance_fallback_icon = Some(e.into());
             },
             Some(EmbeddedOrRaw::Raw(image_bytes)) => {
-                if let Ok(format) = image::guess_format(&*image_bytes) {
-                    if format == ImageFormat::Png {
-                        let icon_path = instance_dir.join("icon.png");
-                        crate::fs::write_safe(&icon_path, &*image_bytes).unwrap();
-                    } else {
-                        self.send.send_error("Unable to apply icon: only pngs are supported");
-                    }
+                let format = image::guess_format(&*image_bytes);
+                let supported = format.is_ok_and(|format| matches!(
+                    format,
+                    ImageFormat::Png
+                        | ImageFormat::Jpeg
+                        | ImageFormat::WebP
+                        | ImageFormat::Gif
+                        | ImageFormat::Bmp
+                        | ImageFormat::Ico
+                        | ImageFormat::Tiff
+                ));
+                if image_bytes.len() > 16 * 1024 * 1024 || !supported {
+                    self.send.send_error("Unable to apply icon: unsupported or oversized image");
                 } else {
-                    self.send.send_error("Unable to apply icon: unknown format");
+                    let icon_path = instance_dir.join("icon.png");
+                    if let Err(err) = crate::fs::write_safe(&icon_path, &*image_bytes) {
+                        log::error!("Unable to save instance icon: {err:?}");
+                        self.send.send_error("Unable to save instance icon");
+                    }
                 }
             },
             None => {},

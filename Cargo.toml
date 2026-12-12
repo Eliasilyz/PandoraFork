@@ -51,6 +51,7 @@ gpui-component = { git = "https://github.com/longbridge/gpui-component.git", rev
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component.git", rev = "ff3eb1128ac1058f1bb88e777744ce1237aa3b79" }
 hex = { version = "0.4.3", features = ["serde"] }
 image = "0.25.8"
+resvg = "0.46.0"
 indexmap = { version = "2.12.0", features = ["serde"] }
 lexical-sort = "0.3.1"
 lru = "0.16.2"

@@ -224,56 +224,75 @@ impl BackendState {
                 }
             },
             MessageToBackend::SetInstanceIcon { id, icon } => {
-                let root_path = if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
-                    let root_path = instance.root_path.clone();
-                    instance.configuration.modify(|configuration| {
-                        configuration.instance_fallback_icon = None;
-                        if let Some(EmbeddedOrRaw::Embedded(ref e)) = icon {
-                            configuration.instance_fallback_icon = Some(Ustr::from(e));
-                        }
-                    });
-                    root_path
+                let root_path = if let Some(instance) = self.instance_state.read().instances.get(id) {
+                    instance.root_path.clone()
                 } else {
                     return;
                 };
 
                 match icon {
                     Some(EmbeddedOrRaw::Raw(image_bytes)) => {
-                        if let Ok(format) = image::guess_format(&*image_bytes) {
-                            if format == image::ImageFormat::Png {
-                                let icon_path = root_path.join("icon.png");
-                                if let Err(err) = crate::fs::write_safe(&icon_path, &*image_bytes) {
-                                    log::error!("Unable to save instance icon: {:?}", err);
-                                    self.send.send_error("Unable to save instance icon");
-                                    return;
-                                }
-                                if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
-                                    instance.icon = Some(image_bytes);
-                                    self.send.send(instance.create_modify_message());
-                                }
-                            } else {
-                                self.send.send_error("Unable to apply icon: only pngs are supported");
-                            }
-                        } else {
-                            self.send.send_error("Unable to apply icon: unknown format");
+                        let format = image::guess_format(&image_bytes);
+                        let supported = format.is_ok_and(|format| matches!(
+                            format,
+                            image::ImageFormat::Png
+                                | image::ImageFormat::Jpeg
+                                | image::ImageFormat::WebP
+                                | image::ImageFormat::Gif
+                                | image::ImageFormat::Bmp
+                                | image::ImageFormat::Ico
+                                | image::ImageFormat::Tiff
+                        ));
+                        if image_bytes.len() > 16 * 1024 * 1024 || !supported {
+                            self.send.send_error("Unable to apply icon: unsupported or oversized image");
+                            return;
                         }
-                    },
-                    Some(EmbeddedOrRaw::Embedded(_)) => {
+
                         let icon_path = root_path.join("icon.png");
-                        if icon_path.exists() {
-                            let _ = std::fs::remove_file(&icon_path);
+                        if let Err(err) = crate::fs::write_safe(&icon_path, &*image_bytes) {
+                            log::error!("Unable to save instance icon: {:?}", err);
+                            self.send.send_error("Unable to save instance icon");
+                            return;
                         }
                         if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                            instance.configuration.modify(|configuration| {
+                                configuration.instance_fallback_icon = None;
+                            });
+                            instance.icon = Some(image_bytes);
+                            self.send.send(instance.create_modify_message());
+                        }
+                    },
+                    Some(EmbeddedOrRaw::Embedded(path)) => {
+                        let icon_path = root_path.join("icon.png");
+                        if let Err(err) = std::fs::remove_file(&icon_path) {
+                            if err.kind() != std::io::ErrorKind::NotFound {
+                                log::error!("Unable to remove instance icon: {:?}", err);
+                                self.send.send_error("Unable to remove instance icon");
+                                return;
+                            }
+                        }
+                        if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                            instance.configuration.modify(|configuration| {
+                                configuration.instance_fallback_icon =
+                                    Some(Ustr::from(path.as_ref()));
+                            });
                             instance.icon = None;
                             self.send.send(instance.create_modify_message());
                         }
                     },
                     None => {
                         let icon_path = root_path.join("icon.png");
-                        if icon_path.exists() {
-                            let _ = std::fs::remove_file(&icon_path);
+                        if let Err(err) = std::fs::remove_file(&icon_path) {
+                            if err.kind() != std::io::ErrorKind::NotFound {
+                                log::error!("Unable to remove instance icon: {:?}", err);
+                                self.send.send_error("Unable to remove instance icon");
+                                return;
+                            }
                         }
                         if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                            instance.configuration.modify(|configuration| {
+                                configuration.instance_fallback_icon = None;
+                            });
                             instance.icon = None;
                             self.send.send(instance.create_modify_message());
                         }
