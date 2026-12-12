@@ -40,11 +40,21 @@ pub struct ModRenameFailure {
     pub reason: String,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ApplyModRenamesResult {
     pub changes: FolderChanges,
     pub renamed_count: usize,
     pub failures: Vec<ModRenameFailure>,
+}
+
+impl Default for ApplyModRenamesResult {
+    fn default() -> Self {
+        Self {
+            changes: FolderChanges::no_changes(),
+            renamed_count: 0,
+            failures: Vec::new(),
+        }
+    }
 }
 
 pub fn validate_profile_name(
@@ -328,7 +338,7 @@ impl BackendState {
         self.send.send(MessageToFrontend::ModProfilesUpdated { id, profiles });
     }
 
-    pub async fn create_mod_profile(self: &Arc<Self>, id: InstanceID, name: Arc<str>) {
+    pub async fn create_mod_profile(self: Arc<Self>, id: InstanceID, name: Arc<str>) {
         let profile_lock = {
             let instance_state = self.instance_state.read();
             let Some(instance) = instance_state.instances.get(id) else {
@@ -413,7 +423,7 @@ impl BackendState {
         });
     }
 
-    pub async fn delete_mod_profile(self: &Arc<Self>, id: InstanceID, profile_id: ModProfileId) {
+    pub async fn delete_mod_profile(self: Arc<Self>, id: InstanceID, profile_id: ModProfileId) {
         let profile_lock = {
             let instance_state = self.instance_state.read();
             let Some(instance) = instance_state.instances.get(id) else {
@@ -457,7 +467,7 @@ impl BackendState {
         });
     }
 
-    pub async fn rename_mod_profile(self: &Arc<Self>, id: InstanceID, profile_id: ModProfileId, name: Arc<str>) {
+    pub async fn rename_mod_profile(self: Arc<Self>, id: InstanceID, profile_id: ModProfileId, name: Arc<str>) {
         let profile_lock = {
             let instance_state = self.instance_state.read();
             let Some(instance) = instance_state.instances.get(id) else {
@@ -512,7 +522,7 @@ impl BackendState {
         });
     }
 
-    pub async fn activate_mod_profile(self: &Arc<Self>, id: InstanceID, profile_id: Option<ModProfileId>) {
+    pub async fn activate_mod_profile(self: Arc<Self>, id: InstanceID, profile_id: Option<ModProfileId>) {
         let profile_lock = {
             let instance_state = self.instance_state.read();
             let Some(instance) = instance_state.instances.get(id) else {
@@ -579,9 +589,9 @@ impl BackendState {
             });
 
             if !apply_result.changes.is_empty() {
-                instance.mark_content_dirty(self, ContentFolder::Mods, apply_result.changes, true);
+                instance.mark_content_dirty(&self, ContentFolder::Mods, apply_result.changes, true);
             } else if has_failures {
-                instance.mark_content_dirty(self, ContentFolder::Mods, FolderChanges::all_dirty(), true);
+                instance.mark_content_dirty(&self, ContentFolder::Mods, FolderChanges::all_dirty(), true);
             }
 
             let trigger_load = should_force_reload && instance.content_state[ContentFolder::Mods].load_state.should_load();
@@ -589,7 +599,7 @@ impl BackendState {
         };
 
         if trigger_load {
-            tokio::task::spawn(Instance::load_content(Arc::clone(self), id, ContentFolder::Mods));
+            tokio::task::spawn(Instance::load_content(self.clone(), id, ContentFolder::Mods));
         }
 
         self.send.send(MessageToFrontend::ModProfilesUpdated {

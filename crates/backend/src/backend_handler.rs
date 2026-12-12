@@ -93,16 +93,16 @@ impl BackendState {
                 self.load_mod_profiles(id);
             },
             MessageToBackend::CreateModProfile { id, name } => {
-                tokio::task::spawn(Arc::clone(self).create_mod_profile(id, name));
+                tokio::task::spawn(self.clone().create_mod_profile(id, name));
             },
             MessageToBackend::DeleteModProfile { id, profile_id } => {
-                tokio::task::spawn(Arc::clone(self).delete_mod_profile(id, profile_id));
+                tokio::task::spawn(self.clone().delete_mod_profile(id, profile_id));
             },
             MessageToBackend::RenameModProfile { id, profile_id, name } => {
-                tokio::task::spawn(Arc::clone(self).rename_mod_profile(id, profile_id, name));
+                tokio::task::spawn(self.clone().rename_mod_profile(id, profile_id, name));
             },
             MessageToBackend::ActivateModProfile { id, profile_id } => {
-                tokio::task::spawn(Arc::clone(self).activate_mod_profile(id, profile_id));
+                tokio::task::spawn(self.clone().activate_mod_profile(id, profile_id));
             },
             MessageToBackend::CreateInstance { name, version, loader, icon } => {
                 self.create_instance(&name, &version, loader, icon);
