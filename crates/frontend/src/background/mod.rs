@@ -94,14 +94,12 @@ impl ActiveDecoder {
         self.stop.store(true, Ordering::SeqCst);
         // Drop pump task first so the bounded receiver closes and unblocks any pending send.
         self.pump_task.take();
+        let mut child = self.ffmpeg_child.lock().take();
         // Kill any active ffmpeg child process so read_exact unblocks immediately.
-        if let Some(mut child) = self.ffmpeg_child.lock().take() {
+        if let Some(child) = child.as_mut() {
             let _ = child.kill();
-            let _ = child.wait();
         }
-        if let Some(handle) = self.join_handle.take() {
-            let _ = handle.join();
-        }
+        reap_decoder_resources(child, self.join_handle.take());
     }
 
     fn stop(mut self) {
@@ -112,6 +110,23 @@ impl ActiveDecoder {
 impl Drop for ActiveDecoder {
     fn drop(&mut self) {
         self.shutdown_resources();
+    }
+}
+
+fn reap_decoder_resources(child: Option<Child>, join_handle: Option<std::thread::JoinHandle<()>>) {
+    if child.is_none() && join_handle.is_none() {
+        return;
+    }
+
+    if let Err(err) = std::thread::Builder::new().name("pandora-bg-reaper".to_string()).spawn(move || {
+        if let Some(mut child) = child {
+            let _ = child.wait();
+        }
+        if let Some(handle) = join_handle {
+            let _ = handle.join();
+        }
+    }) {
+        log::warn!("Failed to start background decoder reaper: {err}");
     }
 }
 
@@ -1334,6 +1349,32 @@ mod tests {
     use image::{ImageBuffer, Rgba};
 
     #[test]
+    fn stopping_decoder_does_not_wait_for_blocked_worker() {
+        let (release_tx, release_rx) = mpsc::channel();
+        let (worker_finished_tx, worker_finished_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = release_rx.recv();
+            let _ = worker_finished_tx.send(());
+        });
+        let decoder = ActiveDecoder {
+            stop: Arc::new(AtomicBool::new(false)),
+            ffmpeg_child: Arc::new(Mutex::new(None)),
+            join_handle: Some(worker),
+            pump_task: None,
+        };
+        let (shutdown_tx, shutdown_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            decoder.stop();
+            let _ = shutdown_tx.send(());
+        });
+
+        let shutdown_returned = shutdown_rx.recv_timeout(Duration::from_secs(1)).is_ok();
+        let _ = release_tx.send(());
+        assert!(shutdown_returned, "decoder shutdown blocked on its worker");
+        assert!(worker_finished_rx.recv_timeout(Duration::from_secs(1)).is_ok());
+    }
+
+    #[test]
     fn validate_and_copy_handles_valid_and_invalid_inputs() {
         let base = std::env::temp_dir().join("pandora_bg_import_test");
         let _ = std::fs::remove_dir_all(&base);
@@ -1363,7 +1404,7 @@ mod tests {
 
         // Valid PNG is copied into launcher_dir/backgrounds/
         let good_png = src_dir.join("wall.png");
-        let img = ImageBuffer::from_pixel(32, 18, Rgba([10, 20, 30, 255]));
+        let img = ImageBuffer::from_pixel(32, 18, Rgba([10u8, 20, 30, 255]));
         img.save(&good_png).unwrap();
 
         let (name, copied_path) = validate_and_copy_background(&good_png, &launcher_dir, None).unwrap();
