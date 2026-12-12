@@ -247,6 +247,9 @@ pub enum MessageToBackend {
         jvm_flags: Option<InstanceJvmFlagsConfiguration>,
         jvm_binary: Option<InstanceJvmBinaryConfiguration>,
     },
+    SetDiscordRichPresence {
+        enabled: bool,
+    },
     SetSyncing {
         target: Arc<str>,
         is_file: bool,

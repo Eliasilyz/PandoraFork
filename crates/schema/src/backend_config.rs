@@ -8,7 +8,7 @@ use crate::instance::{
     is_default_jvm_binary_configuration, is_default_jvm_flags_configuration, is_default_memory_configuration,
 };
 
-#[derive(Debug, Default, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BackendConfig {
     #[serde(default, skip_serializing_if = "is_default_sync_targets", deserialize_with = "try_deserialize_sync_targets")]
     pub sync_targets: SyncTargets,
@@ -20,6 +20,32 @@ pub struct BackendConfig {
     pub jvm_flags: Option<InstanceJvmFlagsConfiguration>,
     #[serde(default, deserialize_with = "crate::try_deserialize", skip_serializing_if = "is_default_jvm_binary_configuration")]
     pub jvm_binary: Option<InstanceJvmBinaryConfiguration>,
+    #[serde(default = "crate::default_true", skip_serializing_if = "is_true", deserialize_with = "try_deserialize_default_true")]
+    pub discord_rich_presence: bool,
+}
+
+impl Default for BackendConfig {
+    fn default() -> Self {
+        Self {
+            sync_targets: SyncTargets::default(),
+            proxy: ProxyConfig::default(),
+            memory: None,
+            jvm_flags: None,
+            jvm_binary: None,
+            discord_rich_presence: true,
+        }
+    }
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+fn try_deserialize_default_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(bool::deserialize(serde_json::Value::deserialize(deserializer)?).unwrap_or(true))
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -168,5 +194,27 @@ impl LegacySyncTarget {
             LegacySyncTarget::Bobby => (".bobby", false),
             LegacySyncTarget::Litematic => ("schematics", false),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BackendConfig;
+
+    #[test]
+    fn discord_rich_presence_defaults_to_true() {
+        assert!(BackendConfig::default().discord_rich_presence);
+
+        let empty: BackendConfig = serde_json::from_str("{}").unwrap();
+        assert!(empty.discord_rich_presence);
+
+        let disabled: BackendConfig = serde_json::from_str(r#"{"discord_rich_presence":false}"#).unwrap();
+        assert!(!disabled.discord_rich_presence);
+
+        let serialized_default = serde_json::to_string(&BackendConfig::default()).unwrap();
+        assert!(!serialized_default.contains("discord_rich_presence"));
+
+        let serialized_disabled = serde_json::to_string(&disabled).unwrap();
+        assert!(serialized_disabled.contains(r#""discord_rich_presence":false"#));
     }
 }

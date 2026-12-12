@@ -38,6 +38,8 @@ pub struct Instance {
     pub processes: Vec<PandoraProcess>,
     pub closing_processes: Vec<(PandoraProcess, Instant)>,
     session_started_at: Option<Instant>,
+    pub discord_session_start_unix_secs: Option<u64>,
+    pub discord_rpc_suppressed: bool,
 
     pub worlds_state: BridgeDataLoadState,
     dirty_worlds: FolderChanges,
@@ -83,6 +85,10 @@ impl ContentFolderState {
             pending_load: None,
             summaries: None,
         }
+    }
+
+    pub fn summaries(&self) -> Option<&Arc<[InstanceContentSummary]>> {
+        self.summaries.as_ref()
     }
 }
 
@@ -838,6 +844,8 @@ impl Instance {
             processes: Vec::new(),
             closing_processes: Vec::new(),
             session_started_at: None,
+            discord_session_start_unix_secs: None,
+            discord_rpc_suppressed: false,
 
             worlds_state: BridgeDataLoadState::default(),
             dirty_worlds: FolderChanges::all_dirty(),
@@ -950,11 +958,16 @@ impl Instance {
 
             self.session_started_at = Some(Instant::now());
             let now = unix_time_ms_now();
+            self.discord_session_start_unix_secs = now
+                .map(|ms| (ms.max(0) as u64) / 1000)
+                .or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs()));
             self.stats.modify(|stats| {
                 stats.session_count = stats.session_count.saturating_add(1);
                 stats.last_played_unix_ms = now;
             });
         } else {
+            self.discord_session_start_unix_secs = None;
+            self.discord_rpc_suppressed = false;
             let Some(started_at) = self.session_started_at.take() else {
                 return;
             };

@@ -11,6 +11,7 @@ mod account;
 mod arcfactory;
 mod curseforge_manual_download;
 mod directories;
+mod discord_rpc;
 mod duplicate;
 mod export;
 mod fs;

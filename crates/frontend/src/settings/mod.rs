@@ -88,6 +88,22 @@ impl SettingsRoot {
         self.update_backend_configuration(cx);
     }
 
+    pub fn set_discord_rich_presence(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.actual_backend_config.is_some() {
+            self.on_receive_backend_config = if self.temp_backend_config.is_some() {
+                OnReceiveBackendConfig::RequestAgainThenClearTemp
+            } else {
+                OnReceiveBackendConfig::ClearTemp
+            };
+            let pending = self.temp_backend_config.get_or_insert_with(|| self.actual_backend_config.clone().unwrap());
+            pending.discord_rich_presence = enabled;
+        }
+
+        self.backend_handle.send(MessageToBackend::SetDiscordRichPresence { enabled });
+
+        self.update_backend_configuration(cx);
+    }
+
     pub fn select_file(
         &mut self,
         message: &'static str,

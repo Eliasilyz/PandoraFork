@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::*;
-use gpui_component::select::{Select, SelectEvent};
+use gpui_component::{select::{Select, SelectEvent}, switch::Switch};
 
 use crate::{component::named_dropdown::{DropdownName, NamedDropdown, NamedDropdownItem, SearchableNamedDropdown}, interface_config::{InterfaceConfig, LiveGameOutputDisplay}, settings::{SettingGroup, SettingItem, SettingItemWidget, SettingPage}};
 
@@ -34,6 +34,24 @@ pub(super) fn create_page(window: &mut Window, cx: &mut App) -> SettingPage {
                         title: t::settings::general::general::live_game_output_display,
                         description: t::settings::general::general::live_game_output_display_desc,
                         widget: create_live_game_output_dropdown(window, cx),
+                        ..Default::default()
+                    },
+                    SettingItem {
+                        title: t::settings::general::general::discord_rich_presence,
+                        description: t::settings::general::general::discord_rich_presence_desc,
+                        widget: SettingItemWidget::Backend(Rc::new(|backend, _, cx| {
+                            Switch::new("discord-rich-presence")
+                                .checked(backend.discord_rich_presence)
+                                .on_click(cx.listener(|root, val, _, cx| {
+                                    let Some(current) = root.backend_config().map(|b| b.discord_rich_presence) else {
+                                        return;
+                                    };
+                                    if current != *val {
+                                        root.set_discord_rich_presence(*val, cx);
+                                    }
+                                }))
+                                .into_any_element()
+                        })),
                         ..Default::default()
                     },
                 ].into(),

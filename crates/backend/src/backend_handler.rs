@@ -304,6 +304,8 @@ impl BackendState {
                 instance.update_session();
                 self.send.send(instance.create_modify_message());
                 self.restore_mods_folder_if_stopped(instance);
+                drop(instance_state);
+                self.sync_discord_presence();
             },
             MessageToBackend::StartInstanceByName { name, quick_play } => {
                 let mut id = None;
@@ -1216,6 +1218,12 @@ impl BackendState {
                     backend_config.jvm_binary = jvm_binary;
                 });
             },
+            MessageToBackend::SetDiscordRichPresence { enabled } => {
+                self.config.lock().modify(|backend_config| {
+                    backend_config.discord_rich_presence = enabled;
+                });
+                self.sync_discord_presence();
+            },
             MessageToBackend::CleanupOldLogFiles { instance: id } => {
                 let mut deleted = 0;
 
@@ -2011,6 +2019,17 @@ impl BackendState {
         }
         modal_action.clear_trackers();
 
+        let discord_rpc_suppressed = self
+            .instance_state
+            .read()
+            .instances
+            .get(id)
+            .and_then(|instance| instance.content_state[ContentFolder::Mods].summaries())
+            .is_some_and(|summaries| crate::discord_rpc::has_discord_rpc_mod(summaries));
+        if discord_rpc_suppressed {
+            log::info!("Detected a Discord Rich Presence mod in instance {:?}; skipping launcher Rich Presence", id);
+        }
+
         let launch_tracker = modal_action.push_tracker("Launching".into());
         let result = self.launcher.launch(&self.http_client_provider.redirecting(), dot_minecraft, configuration, quick_play, login_info, live_game_output.is_some(), &launch_tracker, &modal_action).await;
 
@@ -2034,10 +2053,14 @@ impl BackendState {
                 child.stdout.take();
 
                 if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                    if instance.processes.is_empty() {
+                        instance.discord_rpc_suppressed = discord_rpc_suppressed;
+                    }
                     instance.processes.push(child.process);
                     instance.update_session();
                     self.quit_coordinator.set_can_quit(false);
                 }
+                self.sync_discord_presence();
             },
             Err(ref err) => {
                 log::error!("Failed to launch due to error: {:?}", &err);

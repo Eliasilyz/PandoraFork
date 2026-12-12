@@ -24,7 +24,7 @@ use ustr::Ustr;
 use uuid::Uuid;
 
 use crate::{
-    account::{BackendAccountInfo, MinecraftLoginInfo}, curseforge_manual_download::ManualCurseforgeDownloadSession, directories::LauncherDirectories, id_slab::IdSlab, instance::{Instance, InstanceContentDirectories}, launch::Launcher, metadata::{items::{CurseforgeGetFilesMetadataItem, CurseforgeProjectItem, MinecraftVersionManifestMetadataItem}, manager::MetadataManager}, mod_metadata::ModMetadataManager, persistent::Persistent, server_list_pinger::ServerListPinger, skin_manager::SkinManager
+    account::{BackendAccountInfo, MinecraftLoginInfo}, curseforge_manual_download::ManualCurseforgeDownloadSession, directories::LauncherDirectories, discord_rpc::{DiscordPresenceTarget, DiscordRpcManager}, id_slab::IdSlab, instance::{Instance, InstanceContentDirectories}, launch::Launcher, metadata::{items::{CurseforgeGetFilesMetadataItem, CurseforgeProjectItem, MinecraftVersionManifestMetadataItem}, manager::MetadataManager}, mod_metadata::ModMetadataManager, persistent::Persistent, server_list_pinger::ServerListPinger, skin_manager::SkinManager
 };
 
 #[derive(Clone)]
@@ -167,6 +167,8 @@ pub fn start(runtime: tokio::runtime::Runtime, launcher_dir: PathBuf, send: Fron
     // Load accounts
     let account_info = Persistent::load(directories.accounts_json.clone());
 
+    let discord_rpc = DiscordRpcManager::new(runtime.handle());
+
     let state = BackendState {
         self_handle,
         send: send.clone(),
@@ -184,6 +186,7 @@ pub fn start(runtime: tokio::runtime::Runtime, launcher_dir: PathBuf, send: Fron
         cached_minecraft_profiles: Default::default(),
         skin_manager: Default::default(),
         server_list_pinger: Arc::new(ServerListPinger::new()),
+        discord_rpc,
         quit_coordinator: quit_handler,
         should_quit: AtomicBool::new(false),
         content_install_semaphore: Semaphore::new(8),
@@ -246,6 +249,7 @@ pub struct BackendState {
     pub cached_minecraft_profiles: Arc<RwLock<FxHashMap<Uuid, CachedMinecraftProfile>>>,
     pub skin_manager: Arc<RwLock<SkinManager>>,
     pub server_list_pinger: Arc<ServerListPinger>,
+    pub discord_rpc: DiscordRpcManager,
     pub quit_coordinator: QuitCoordinator,
     pub should_quit: AtomicBool,
     pub content_install_semaphore: Semaphore,
@@ -493,7 +497,45 @@ impl BackendState {
             }
         }
 
+        self.discord_rpc.shutdown().await;
         self.send.send(MessageToFrontend::Quit);
+    }
+
+    pub fn sync_discord_presence(&self) {
+        if !self.config.lock().get().discord_rich_presence {
+            self.discord_rpc.set_target(None);
+            return;
+        }
+        let instance_state = self.instance_state.read();
+        self.sync_discord_presence_with_state(&instance_state);
+    }
+
+    pub fn sync_discord_presence_with_state(&self, instance_state: &BackendStateInstances) {
+        if !self.config.lock().get().discord_rich_presence {
+            self.discord_rpc.set_target(None);
+            return;
+        }
+
+        let target = instance_state
+            .instances
+            .iter()
+            .filter(|instance| !instance.discord_rpc_suppressed)
+            .filter_map(|instance| {
+                let process = instance.processes.first()?;
+                let pid = process.id();
+                if pid == 0 {
+                    return None;
+                }
+                let start_timestamp_secs = instance.discord_session_start_unix_secs?;
+                Some((start_timestamp_secs, instance.id, pid))
+            })
+            .min_by_key(|(start_timestamp_secs, id, _)| (*start_timestamp_secs, *id))
+            .map(|(start_timestamp_secs, _, pid)| DiscordPresenceTarget {
+                pid,
+                start_timestamp_secs,
+            });
+
+        self.discord_rpc.set_target(target);
     }
 
     fn handle_tick(&self) {
@@ -504,6 +546,7 @@ impl BackendState {
 
     fn check_child_processes(&self) {
         let mut any_process_alive = false;
+        let mut any_killed = false;
 
         let mut instance_state = self.instance_state.write();
         for instance in instance_state.instances.iter_mut() {
@@ -555,6 +598,7 @@ impl BackendState {
             }
 
             if killed {
+                any_killed = true;
                 instance.update_session();
                 self.send.send(instance.create_modify_message());
             } else if let Some(launch_keepalive) = &instance.launch_keepalive && !launch_keepalive.is_alive() {
@@ -571,6 +615,10 @@ impl BackendState {
         }
 
         self.quit_coordinator.set_can_quit(!any_process_alive);
+        drop(instance_state);
+        if any_killed {
+            self.sync_discord_presence();
+        }
     }
 
     pub async fn update_http_clients(&self) {

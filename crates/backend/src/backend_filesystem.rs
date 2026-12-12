@@ -304,6 +304,7 @@ impl BackendState {
                     self.load_all_instances().await;
                 } else if file_name == "config.json" {
                     self.config.lock().mark_changed(&path);
+                    self.sync_discord_presence();
                 } else if file_name == "accounts.json" {
                     let mut account_info = self.account_info.write();
                     account_info.mark_changed(&path);
