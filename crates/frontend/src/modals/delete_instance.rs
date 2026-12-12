@@ -3,7 +3,7 @@ use std::sync::{atomic::{AtomicBool, AtomicU8, Ordering}, Arc};
 use bridge::{handle::BackendHandle, instance::InstanceID};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, v_flex, Disableable, WindowExt
+    ActiveTheme, Disableable, WindowExt, button::{Button, ButtonVariants}, input::{Input, InputEvent, InputState}, v_flex
 };
 
 pub fn open_delete_instance(
@@ -31,7 +31,7 @@ pub fn open_delete_instance(
         }
     });
 
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let _ = &_input_subscription;
 
         let stage_val = stage.load(Ordering::Relaxed);
@@ -68,7 +68,7 @@ pub fn open_delete_instance(
                 div()
                     .child(confirm_message.clone())
                     .child(div().h_2())
-                    .child(Input::new(&input_state).border_color(gpui::red()))
+                    .child(Input::new(&input_state).border_color(cx.theme().danger))
                     .child(div().h_2())
                     .child(Button::new("confirm").label(t::instance::delete()).danger().disabled(!correct).on_click({
                         let backend_handle = backend_handle.clone();
@@ -85,21 +85,24 @@ pub fn open_delete_instance(
             }
         };
 
-        dialog
-            .on_ok({
-                let backend_handle = backend_handle.clone();
-                move |_, _, _| {
-                    if stage_val != 2 || !correct {
-                        return false;
+        crate::modals::style_dialog(
+            dialog
+                .on_ok({
+                    let backend_handle = backend_handle.clone();
+                    move |_, _, _| {
+                        if stage_val != 2 || !correct {
+                            return false;
+                        }
+                        backend_handle.send(bridge::message::MessageToBackend::DeleteInstance {
+                            id: instance
+                        });
+                        true
                     }
-                    backend_handle.send(bridge::message::MessageToBackend::DeleteInstance {
-                        id: instance
-                    });
-                    true
-                }
-            })
-            .title(title.clone())
-            .child(content)
+                })
+                .title(title.clone())
+                .child(content),
+            cx,
+        )
     });
 
 }

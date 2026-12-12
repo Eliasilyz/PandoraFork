@@ -130,6 +130,7 @@ impl TextFieldLine {
         font: &Font,
         font_size: Pixels,
         text_style: &TextStyle,
+        highlight_colors: (Hsla, Hsla),
         line_wrapper: &mut LineWrapperHandle,
         cache: &'a mut CachedShapedLines,
     ) -> &'a [ShapedLine] {
@@ -166,8 +167,8 @@ impl TextFieldLine {
                         TextRun {
                             len: highlight_end - highlight_start,
                             font: font.clone(),
-                            color: gpui::black(),
-                            background_color: Some(gpui::yellow()),
+                            color: highlight_colors.1,
+                            background_color: Some(highlight_colors.0),
                             underline: text_style.underline,
                             strikethrough: text_style.strikethrough,
                         },
@@ -317,6 +318,7 @@ impl Element for ReadonlyTextFieldComponent {
                         inner.apply_pending();
 
                         let text_style = window.text_style();
+                        let highlight_colors = crate::theme_surfaces::search_highlight_colors(cx);
 
                         let font_size = text_style.font_size.to_pixels(window.rem_size());
                         let line_height = font_size * 1.25;
@@ -327,7 +329,7 @@ impl Element for ReadonlyTextFieldComponent {
                         let mut line_wrapper = window.text_system().line_wrapper(inner.font.clone(), font_size);
 
                         let scroll_render_info = inner.update_scrolling(line_height, wrap_width,
-                            font_size, &text_style, &mut line_wrapper, window.text_system());
+                            font_size, &text_style, highlight_colors, &mut line_wrapper, window.text_system());
 
                         if let Some(item_state) = inner.item_state.as_mut() && !item_state.items.is_empty() {
                             if scroll_render_info.reverse {
@@ -338,6 +340,7 @@ impl Element for ReadonlyTextFieldComponent {
                                     scroll_render_info.offset,
                                     &inner.font,
                                     &text_style,
+                                    highlight_colors,
                                     wrap_width,
                                     font_size,
                                     line_height,
@@ -356,6 +359,7 @@ impl Element for ReadonlyTextFieldComponent {
                                     scroll_render_info.offset,
                                     &inner.font,
                                     &text_style,
+                                    highlight_colors,
                                     wrap_width,
                                     font_size,
                                     line_height,
@@ -397,6 +401,7 @@ impl ReadonlyTextField {
         wrap_width: Pixels,
         font_size: Pixels,
         text_style: &TextStyle,
+        highlight_colors: (Hsla, Hsla),
         line_wrapper: &mut LineWrapperHandle,
         text_system: &Arc<WindowTextSystem>,
     ) -> ScrollRenderInfo {
@@ -499,6 +504,7 @@ impl ReadonlyTextField {
                                 &self.font,
                                 font_size,
                                 text_style,
+                                highlight_colors,
                                 line_wrapper,
                                 &mut item_state.cached_shaped_lines,
                             );
@@ -545,6 +551,7 @@ impl ReadonlyTextField {
                                 &self.font,
                                 font_size,
                                 text_style,
+                                highlight_colors,
                                 line_wrapper,
                                 &mut item_state.cached_shaped_lines,
                             );
@@ -591,6 +598,7 @@ fn paint_lines<'a, const REVERSE: bool>(
     offset: Pixels,
     font: &Font,
     text_style: &TextStyle,
+    highlight_colors: (Hsla, Hsla),
     wrap_width: Pixels,
     font_size: Pixels,
     line_height: Pixels,
@@ -620,6 +628,7 @@ fn paint_lines<'a, const REVERSE: bool>(
             font,
             font_size,
             text_style,
+            highlight_colors,
             line_wrapper,
             cache,
         );
@@ -928,11 +937,7 @@ impl Render for ReadonlyTextFieldWithControls {
             .gap_4()
             .child(bar)
             .child(
-                h_flex()
-                    .size_full()
-                    .rounded(cx.theme().radius)
-                    .border_1()
-                    .border_color(cx.theme().border)
+                crate::theme_surfaces::style_card(h_flex().size_full(), cx.theme().radius, cx)
                     .child(ReadonlyTextFieldComponent {
                         interactivity: Interactivity::new(),
                         text_field: self.text_field.clone(),

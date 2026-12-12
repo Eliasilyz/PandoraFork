@@ -16,7 +16,7 @@ pub fn open_select_icon(
 ) {
     let select_file_task = Arc::new(RwLock::new(Task::ready(())));
     let selected = Arc::new(RwLock::new(Some(selected)));
-    window.open_dialog(cx, move |dialog, _, _| {
+    crate::modals::open_dialog(window, cx, move |dialog, _, _| {
         let icons = ICONS.iter().enumerate().map(|(index, icon)| {
             let icon = *icon;
             Button::new(index).success().icon(Icon::default().path(icon)).with_size(px(64.0)).on_click({

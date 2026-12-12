@@ -812,7 +812,7 @@ fn open_mod_profile_name_modal(
         ModProfileNameModalState::new(instance_id, renaming, existing_names, backend_handle, window, cx)
     });
 
-    window.open_dialog(cx, move |modal, window, cx| {
+    crate::modals::open_dialog(window, cx, move |modal, window, cx| {
         cx.update_entity(&state, |state, cx| state.render(modal, window, cx))
     });
 }
@@ -828,7 +828,7 @@ fn open_delete_mod_profile_modal(
     let title: SharedString = t::instance::content::mod_profiles::delete_title(&profile_name).into();
     let body: SharedString = t::instance::content::mod_profiles::delete_body().into();
 
-    window.open_dialog(cx, move |dialog, _, _| {
+    crate::modals::open_dialog(window, cx, move |dialog, _, _| {
         let backend_handle = backend_handle.clone();
         dialog
             .overlay_closable(true)

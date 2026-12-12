@@ -172,13 +172,15 @@ impl ModalRoot {
         };
 
         let cancel = self.modal_action.request_cancel.clone();
+        let modal_surface = crate::theme_surfaces::SurfaceTheme::get(cx).modals.clone();
         v_flex()
             .id("root")
             .role(accesskit::Role::Dialog)
             .rounded(theme.radius_lg)
-            .bg(theme.tokens.background)
-            .border_1()
-            .border_color(theme.border)
+            .bg(modal_surface.bg)
+            .when(modal_surface.show_border, |this| {
+                this.border_1().border_color(modal_surface.border)
+            })
             .opacity(opacity)
             .min_w(px(448.0))
             .min_h_24()

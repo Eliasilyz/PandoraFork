@@ -20,6 +20,7 @@ use crate::{
     }, interface_config::InterfaceConfig, processor::Processor, root::{LauncherRoot, LauncherRootGlobal}
 };
 
+pub mod background;
 pub mod component;
 pub mod data_asset_loader;
 pub mod entity;
@@ -34,6 +35,7 @@ pub mod root;
 pub mod settings;
 pub mod skin_renderer;
 pub mod skin_thumbnail_cache;
+pub mod theme_surfaces;
 pub mod ui;
 
 #[derive(rust_embed::RustEmbed)]
@@ -94,12 +96,14 @@ pub fn start(
 
         cx.set_quit_mode(QuitMode::Explicit);
 
+        let main_window_hidden = Arc::new(AtomicBool::new(false));
+        background::init(launcher_dir, main_window_hidden.clone(), cx);
+
         cx.on_app_quit(|cx| {
+            background::shutdown(cx);
             InterfaceConfig::force_save(cx);
             async {}
         }).detach();
-
-        let main_window_hidden = Arc::new(AtomicBool::new(false));
 
         cx.on_window_closed({
             let main_window_hidden = main_window_hidden.clone();
@@ -130,6 +134,7 @@ pub fn start(
                 }
 
                 quit_coordinator.set_can_quit(windows.is_empty());
+                background::notify_window_rendered(cx);
             }
         }).detach();
 

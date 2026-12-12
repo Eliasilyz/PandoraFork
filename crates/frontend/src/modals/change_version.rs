@@ -300,7 +300,7 @@ pub fn open(
 impl ChangeVersionDialog {
     fn show(self, window: &mut Window, cx: &mut App) {
         let dialog = cx.new(|_| self);
-        window.open_dialog(cx, move |modal, window, cx| {
+        crate::modals::open_dialog(window, cx, move |modal, window, cx| {
             dialog.update(cx, |this, cx| this.render(modal, window, cx))
         });
     }
@@ -578,15 +578,15 @@ impl ChangeVersionDialog {
                     .child(t::instance::content::change_version::changelog()),
             )
             .child(
-                div()
-                    .h(px(220.0))
-                    .w_full()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius)
-                    .p_2()
-                    .bg(cx.theme().background)
-                    .child(body),
+                crate::theme_surfaces::style_card(
+                    div()
+                        .h(px(220.0))
+                        .w_full()
+                        .p_2(),
+                    cx.theme().radius,
+                    cx,
+                )
+                .child(body),
             )
             .into_any_element()
     }

@@ -29,6 +29,10 @@ pub struct InterfaceConfig {
     pub font_family: Option<SharedString>,
     #[serde(default, skip_serializing_if = "schema::skip_if_none", deserialize_with = "schema::try_deserialize")]
     pub font_size: Option<i32>,
+    #[serde(default, deserialize_with = "schema::try_deserialize")]
+    pub background: CustomBackgroundConfig,
+    #[serde(default, deserialize_with = "schema::try_deserialize")]
+    pub surfaces: SurfaceCustomizationConfig,
 
     // Window state
     #[serde(default, deserialize_with = "schema::try_deserialize")]
@@ -157,6 +161,9 @@ impl InterfaceConfig {
 
     pub fn apply_theme(cx: &mut App, log: bool) {
         cx.update_global::<InterfaceConfigHolder, _>(|holder, cx| {
+            holder.config.background.clamp_in_place();
+            holder.config.surfaces.clamp_in_place();
+
             let registry = gpui_component::ThemeRegistry::global(cx);
             let theme_config = if let Some(active_theme) = &holder.config.active_theme {
                 if let Some(theme_config) = registry.themes().get(active_theme).cloned() {
@@ -178,8 +185,269 @@ impl InterfaceConfig {
             theme.font_family = holder.config.font_family.clone().unwrap_or(SharedString::new_static(DEFAULT_FONT));
             theme.font_size = gpui::px(holder.config.font_size.unwrap_or(DEFAULT_FONT_SIZE).clamp(8, 32) as f32);
             theme.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Always;
+
+            let surface_theme = crate::theme_surfaces::apply_to_theme(&holder.config, theme);
+            cx.set_global(surface_theme);
         });
+        gpui_component::Theme::sync_base(cx);
+        crate::background::on_theme_or_config_updated(cx);
         cx.refresh_windows();
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, strum::EnumIter)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundFitMode {
+    #[default]
+    Cover,
+    Contain,
+    Stretch,
+    Center,
+}
+
+impl BackgroundFitMode {
+    pub fn name(self) -> DropdownName {
+        match self {
+            BackgroundFitMode::Cover => DropdownName::translated(t::settings::appearance::background::fit_cover),
+            BackgroundFitMode::Contain => DropdownName::translated(t::settings::appearance::background::fit_contain),
+            BackgroundFitMode::Stretch => DropdownName::translated(t::settings::appearance::background::fit_stretch),
+            BackgroundFitMode::Center => DropdownName::translated(t::settings::appearance::background::fit_center),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CustomBackgroundConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub fit_mode: BackgroundFitMode,
+    #[serde(default = "default_half")]
+    pub position_x: f32,
+    #[serde(default = "default_half")]
+    pub position_y: f32,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub blur: f32,
+    #[serde(default)]
+    pub dim_color: u32,
+    #[serde(default = "default_dim_strength")]
+    pub dim_strength: f32,
+    #[serde(default = "default_one")]
+    pub video_speed: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ffmpeg_path: Option<String>,
+}
+
+fn default_half() -> f32 {
+    0.5
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+fn default_dim_strength() -> f32 {
+    0.35
+}
+
+impl Default for CustomBackgroundConfig {
+    fn default() -> Self {
+        Self {
+            file_name: None,
+            fit_mode: BackgroundFitMode::Cover,
+            position_x: 0.5,
+            position_y: 0.5,
+            opacity: 1.0,
+            blur: 0.0,
+            dim_color: 0x000000,
+            dim_strength: 0.35,
+            video_speed: 1.0,
+            ffmpeg_path: None,
+        }
+    }
+}
+
+impl CustomBackgroundConfig {
+    pub fn clamp_in_place(&mut self) {
+        self.position_x = self.position_x.clamp(0.0, 1.0);
+        self.position_y = self.position_y.clamp(0.0, 1.0);
+        self.opacity = self.opacity.clamp(0.05, 1.0);
+        self.blur = self.blur.clamp(0.0, 40.0);
+        self.dim_color &= 0x00FF_FFFF;
+        self.dim_strength = self.dim_strength.clamp(0.0, 0.90);
+        self.video_speed = self.video_speed.clamp(0.25, 2.0);
+        if let Some(path) = &mut self.ffmpeg_path {
+            let trimmed = path.trim().to_string();
+            if trimmed.is_empty() {
+                self.ffmpeg_path = None;
+            } else {
+                *path = trimmed;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, strum::EnumIter)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceKind {
+    #[default]
+    Cards,
+    Sidebar,
+    TopBar,
+    Modals,
+    Dropdowns,
+    Inputs,
+}
+
+impl SurfaceKind {
+    pub fn name(self) -> DropdownName {
+        match self {
+            SurfaceKind::Cards => DropdownName::translated(t::settings::appearance::surfaces::cards),
+            SurfaceKind::Sidebar => DropdownName::translated(t::settings::appearance::surfaces::sidebar),
+            SurfaceKind::TopBar => DropdownName::translated(t::settings::appearance::surfaces::top_bar),
+            SurfaceKind::Modals => DropdownName::translated(t::settings::appearance::surfaces::modals),
+            SurfaceKind::Dropdowns => DropdownName::translated(t::settings::appearance::surfaces::dropdowns),
+            SurfaceKind::Inputs => DropdownName::translated(t::settings::appearance::surfaces::inputs),
+        }
+    }
+
+    pub fn min_opacity(self) -> f32 {
+        match self {
+            SurfaceKind::Cards => 0.0,
+            SurfaceKind::Sidebar => 0.25,
+            SurfaceKind::TopBar => 0.0,
+            SurfaceKind::Modals => 0.55,
+            SurfaceKind::Dropdowns => 0.60,
+            SurfaceKind::Inputs => 0.35,
+        }
+    }
+
+    pub fn default_style(self) -> SurfaceStyleConfig {
+        let opacity = match self {
+            SurfaceKind::Cards => 0.72,
+            SurfaceKind::Sidebar => 0.85,
+            SurfaceKind::TopBar => 0.75,
+            SurfaceKind::Modals => 0.94,
+            SurfaceKind::Dropdowns => 0.95,
+            SurfaceKind::Inputs => 0.85,
+        };
+        SurfaceStyleConfig {
+            color: None,
+            opacity,
+            blur: 0.0,
+            show_border: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SurfaceStyleConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u32>,
+    #[serde(default = "default_one")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub blur: f32,
+    #[serde(default = "schema::default_true")]
+    pub show_border: bool,
+}
+
+impl Default for SurfaceStyleConfig {
+    fn default() -> Self {
+        SurfaceKind::Cards.default_style()
+    }
+}
+
+impl SurfaceStyleConfig {
+    pub fn clamp_for(&mut self, kind: SurfaceKind) {
+        if let Some(color) = &mut self.color {
+            *color &= 0x00FF_FFFF;
+        }
+        self.opacity = self.opacity.clamp(kind.min_opacity(), 1.0);
+        self.blur = self.blur.clamp(0.0, 30.0);
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SurfaceCustomizationConfig {
+    #[serde(default = "default_cards_style")]
+    pub cards: SurfaceStyleConfig,
+    #[serde(default = "default_sidebar_style")]
+    pub sidebar: SurfaceStyleConfig,
+    #[serde(default = "default_topbar_style")]
+    pub top_bar: SurfaceStyleConfig,
+    #[serde(default = "default_modals_style")]
+    pub modals: SurfaceStyleConfig,
+    #[serde(default = "default_dropdowns_style")]
+    pub dropdowns: SurfaceStyleConfig,
+    #[serde(default = "default_inputs_style")]
+    pub inputs: SurfaceStyleConfig,
+}
+
+fn default_cards_style() -> SurfaceStyleConfig {
+    SurfaceKind::Cards.default_style()
+}
+fn default_sidebar_style() -> SurfaceStyleConfig {
+    SurfaceKind::Sidebar.default_style()
+}
+fn default_topbar_style() -> SurfaceStyleConfig {
+    SurfaceKind::TopBar.default_style()
+}
+fn default_modals_style() -> SurfaceStyleConfig {
+    SurfaceKind::Modals.default_style()
+}
+fn default_dropdowns_style() -> SurfaceStyleConfig {
+    SurfaceKind::Dropdowns.default_style()
+}
+fn default_inputs_style() -> SurfaceStyleConfig {
+    SurfaceKind::Inputs.default_style()
+}
+
+impl Default for SurfaceCustomizationConfig {
+    fn default() -> Self {
+        Self {
+            cards: default_cards_style(),
+            sidebar: default_sidebar_style(),
+            top_bar: default_topbar_style(),
+            modals: default_modals_style(),
+            dropdowns: default_dropdowns_style(),
+            inputs: default_inputs_style(),
+        }
+    }
+}
+
+impl SurfaceCustomizationConfig {
+    pub fn clamp_in_place(&mut self) {
+        self.cards.clamp_for(SurfaceKind::Cards);
+        self.sidebar.clamp_for(SurfaceKind::Sidebar);
+        self.top_bar.clamp_for(SurfaceKind::TopBar);
+        self.modals.clamp_for(SurfaceKind::Modals);
+        self.dropdowns.clamp_for(SurfaceKind::Dropdowns);
+        self.inputs.clamp_for(SurfaceKind::Inputs);
+    }
+
+    pub fn get(&self, kind: SurfaceKind) -> &SurfaceStyleConfig {
+        match kind {
+            SurfaceKind::Cards => &self.cards,
+            SurfaceKind::Sidebar => &self.sidebar,
+            SurfaceKind::TopBar => &self.top_bar,
+            SurfaceKind::Modals => &self.modals,
+            SurfaceKind::Dropdowns => &self.dropdowns,
+            SurfaceKind::Inputs => &self.inputs,
+        }
+    }
+
+    pub fn get_mut(&mut self, kind: SurfaceKind) -> &mut SurfaceStyleConfig {
+        match kind {
+            SurfaceKind::Cards => &mut self.cards,
+            SurfaceKind::Sidebar => &mut self.sidebar,
+            SurfaceKind::TopBar => &mut self.top_bar,
+            SurfaceKind::Modals => &mut self.modals,
+            SurfaceKind::Dropdowns => &mut self.dropdowns,
+            SurfaceKind::Inputs => &mut self.inputs,
+        }
     }
 }
 
@@ -269,6 +537,8 @@ impl Default for InterfaceConfig {
             active_theme: Default::default(),
             font_family: None,
             font_size: None,
+            background: Default::default(),
+            surfaces: Default::default(),
             main_window_bounds: Default::default(),
             main_page: Default::default(),
             page_path: Default::default(),
@@ -427,4 +697,50 @@ pub(crate) fn write_safe(path: &Path, content: &[u8]) -> std::io::Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_clamps_limits_for_readability() {
+        let mut bg = CustomBackgroundConfig {
+            position_x: -1.0,
+            position_y: 2.5,
+            opacity: 0.0,
+            blur: 999.0,
+            dim_strength: 1.0,
+            video_speed: 10.0,
+            ffmpeg_path: Some("   ".to_string()),
+            ..Default::default()
+        };
+        bg.clamp_in_place();
+        assert_eq!(bg.position_x, 0.0);
+        assert_eq!(bg.position_y, 1.0);
+        assert_eq!(bg.opacity, 0.05);
+        assert_eq!(bg.blur, 40.0);
+        assert_eq!(bg.dim_strength, 0.90);
+        assert_eq!(bg.video_speed, 2.0);
+        assert_eq!(bg.ffmpeg_path, None);
+
+        let mut surfaces = SurfaceCustomizationConfig::default();
+        surfaces.modals.opacity = 0.1;
+        surfaces.dropdowns.opacity = 0.0;
+        surfaces.inputs.opacity = 0.0;
+        surfaces.sidebar.opacity = 0.0;
+        surfaces.clamp_in_place();
+        assert!(surfaces.modals.opacity >= 0.55);
+        assert!(surfaces.dropdowns.opacity >= 0.60);
+        assert!(surfaces.inputs.opacity >= 0.35);
+        assert!(surfaces.sidebar.opacity >= 0.25);
+    }
+
+    #[test]
+    fn old_interface_json_deserializes_with_defaults() {
+        let legacy = r#"{"show_sidebar_icons":true}"#;
+        let cfg: InterfaceConfig = serde_json::from_str(legacy).unwrap();
+        assert_eq!(cfg.background, CustomBackgroundConfig::default());
+        assert_eq!(cfg.surfaces, SurfaceCustomizationConfig::default());
+    }
 }

@@ -161,24 +161,22 @@ impl Render for InstanceQuickplaySubpage {
                     .gap_4()
                     .child(
                         v_flex().size_full().child(worlds_header).child(
-                            v_flex()
-                                .text_base()
-                                .size_full()
-                                .border_1()
-                                .rounded(theme.radius)
-                                .border_color(theme.border)
-                                .child(List::new(&self.world_list).search_placeholder(t::common::search())),
+                            crate::theme_surfaces::style_card(
+                                v_flex().text_base().size_full(),
+                                theme.radius,
+                                cx,
+                            )
+                            .child(List::new(&self.world_list).search_placeholder(t::common::search())),
                         ),
                     )
                     .child(
                         v_flex().size_full().child(servers_header).child(
-                            v_flex()
-                                .text_base()
-                                .size_full()
-                                .border_1()
-                                .rounded(theme.radius)
-                                .border_color(theme.border)
-                                .child(List::new(&self.server_list).search_placeholder(t::common::search())),
+                            crate::theme_surfaces::style_card(
+                                v_flex().text_base().size_full(),
+                                theme.radius,
+                                cx,
+                            )
+                            .child(List::new(&self.server_list).search_placeholder(t::common::search())),
                         ),
                     ),
             )
@@ -186,11 +184,13 @@ impl Render for InstanceQuickplaySubpage {
 }
 
 fn card(label: impl Into<SharedString>, value: SharedString, theme: &Theme) -> Div {
+    let cards_bg = theme.tiles;
     v_flex()
         .gap_1()
         .px_3()
         .py_2()
         .min_w_40()
+        .bg(cards_bg)
         .border_1()
         .border_color(theme.border)
         .rounded(theme.radius)

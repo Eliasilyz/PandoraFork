@@ -85,6 +85,10 @@ impl Processor {
             },
             MessageToFrontend::InstanceRemoved { id } => {
                 InstanceEntries::remove(&self.data.instances, id, cx);
+                let any_running = self.data.instances.read(cx).entries.values().any(|entry| {
+                    entry.read(cx).status != InstanceStatus::NotRunning
+                });
+                crate::background::set_game_running(any_running, cx);
             },
             MessageToFrontend::InstanceModified {
                 id,
@@ -100,6 +104,7 @@ impl Processor {
                     if InterfaceConfig::get(cx).hide_main_window_on_launch {
                         if let Some(handle) = self.main_window_handle.take() {
                             self.main_window_hidden.store(true, std::sync::atomic::Ordering::SeqCst);
+                            crate::background::set_window_hidden(true, cx);
                             _ = handle.update(cx, |_, window, _| {
                                 window.remove_window();
                             });
@@ -110,6 +115,7 @@ impl Processor {
                         self.quit_coordinator.set_can_quit(false);
                         self.main_window_handle = Some(crate::open_main_window(&self.data, cx));
                         self.main_window_hidden.store(false, std::sync::atomic::Ordering::SeqCst);
+                        crate::background::set_window_hidden(false, cx);
                         self.process_messages_waiting_for_window(cx);
                     }
                 }
@@ -126,6 +132,11 @@ impl Processor {
                     status,
                     cx,
                 );
+
+                let any_running = self.data.instances.read(cx).entries.values().any(|entry| {
+                    entry.read(cx).status != InstanceStatus::NotRunning
+                });
+                crate::background::set_game_running(any_running, cx);
             },
             MessageToFrontend::InstancePlaytimeUpdated { id, playtime } => {
                 InstanceEntries::set_playtime(&self.data.instances, id, playtime, cx);
@@ -170,6 +181,7 @@ impl Processor {
                 });
             },
             MessageToFrontend::Quit => {
+                crate::background::shutdown(cx);
                 cx.quit();
             },
             MessageToFrontend::CloseModal => {

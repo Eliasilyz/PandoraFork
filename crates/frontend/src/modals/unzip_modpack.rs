@@ -15,7 +15,7 @@ pub fn open_unzip_modpack(
     let title: SharedString = t::instance::content::unzip::title(content_title).into();
     let warning: SharedString = t::instance::content::unzip::warning().into();
 
-    window.open_dialog(cx, move |dialog, _, cx| {
+    crate::modals::open_dialog(window, cx, move |dialog, _, cx| {
         dialog
             .title(title.clone())
             .line_height(rems(1.2))

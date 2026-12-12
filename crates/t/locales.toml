@@ -4605,6 +4605,102 @@ en = "Show quickplay page"
 [settings.appearance.sidebar.show_quickplay_page_desc]
 en = "Show the quickplay page in the sidebar"
 
+[settings.appearance.background]
+en = "Background"
+[settings.appearance.background.media]
+en = "Custom background"
+[settings.appearance.background.media_desc]
+en = "Choose an image, animated GIF, or video (PNG, JPG, WebP, GIF, MP4, WebM). Copied into the launcher data folder."
+[settings.appearance.background.choose]
+en = "Choose File"
+[settings.appearance.background.remove]
+en = "Remove"
+[settings.appearance.background.reset]
+en = "Reset All"
+[settings.appearance.background.fit_mode]
+en = "Fit mode"
+[settings.appearance.background.fit_mode_desc]
+en = "How the background scales to fill the window"
+[settings.appearance.background.fit_cover]
+en = "Cover"
+[settings.appearance.background.fit_contain]
+en = "Contain"
+[settings.appearance.background.fit_stretch]
+en = "Stretch"
+[settings.appearance.background.fit_center]
+en = "Center"
+[settings.appearance.background.position_x]
+en = "Horizontal position"
+[settings.appearance.background.position_x_desc]
+en = "Horizontal focal alignment (0% left to 100% right)"
+[settings.appearance.background.position_y]
+en = "Vertical position"
+[settings.appearance.background.position_y_desc]
+en = "Vertical focal alignment (0% top to 100% bottom)"
+[settings.appearance.background.opacity]
+en = "Background opacity"
+[settings.appearance.background.opacity_desc]
+en = "Transparency of the background media over the base theme"
+[settings.appearance.background.blur]
+en = "Background blur"
+[settings.appearance.background.blur_desc]
+en = "Blur radius applied to the background media"
+[settings.appearance.background.dim_color]
+en = "Dim overlay color"
+[settings.appearance.background.dim_color_desc]
+en = "Tint color drawn between the background and UI to keep text readable"
+[settings.appearance.background.dim_strength]
+en = "Dim overlay strength"
+[settings.appearance.background.dim_strength_desc]
+en = "Opacity of the dim overlay (0% to 90%)"
+[settings.appearance.background.video_speed]
+en = "Playback speed"
+[settings.appearance.background.video_speed_desc]
+en = "Playback speed multiplier for animated GIFs and videos"
+[settings.appearance.background.ffmpeg_path]
+en = "FFmpeg fallback path"
+[settings.appearance.background.ffmpeg_path_desc]
+en = "Optional path to an external ffmpeg executable for formats unsupported by the OS decoder"
+
+[settings.appearance.surfaces]
+en = "Surfaces"
+[settings.appearance.surfaces.target]
+en = "Customize surface"
+[settings.appearance.surfaces.target_desc]
+en = "Select which surface to customize (cards, sidebar, top bar, modals, dropdowns, inputs)"
+[settings.appearance.surfaces.cards]
+en = "Cards"
+[settings.appearance.surfaces.sidebar]
+en = "Sidebar"
+[settings.appearance.surfaces.top_bar]
+en = "Top bar"
+[settings.appearance.surfaces.modals]
+en = "Modals"
+[settings.appearance.surfaces.dropdowns]
+en = "Dropdowns"
+[settings.appearance.surfaces.inputs]
+en = "Inputs"
+[settings.appearance.surfaces.color]
+en = "Surface color"
+[settings.appearance.surfaces.color_desc]
+en = "Custom tint color for the selected surface (or reset to theme default)"
+[settings.appearance.surfaces.opacity]
+en = "Surface opacity"
+[settings.appearance.surfaces.opacity_desc]
+en = "Opacity of the selected surface (clamped for readability)"
+[settings.appearance.surfaces.blur]
+en = "Surface blur"
+[settings.appearance.surfaces.blur_desc]
+en = "Frosted blur behind translucent surfaces using the shared blurred background"
+[settings.appearance.surfaces.show_border]
+en = "Show border"
+[settings.appearance.surfaces.show_border_desc]
+en = "Display borders around the selected surface"
+[settings.appearance.surfaces.reset_surface]
+en = "Reset surface"
+[settings.appearance.surfaces.reset_surface_desc]
+en = "Restore the selected surface to default appearance"
+
 [settings.java]
 en = "Java"
 [settings.java.defaults]

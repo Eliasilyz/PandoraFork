@@ -90,7 +90,7 @@ impl Page for InstancePage {
                         .on_click(move |_, window, cx| {
                             let name = name.clone();
                             let data = data.clone();
-                            window.open_dialog(cx, move |dialog, _, _| {
+                            crate::modals::open_dialog(window, cx, move |dialog, _, _| {
                                 dialog.title(t::instance::already_running::title())
                                     .overlay_closable(false)
                                     .flex()

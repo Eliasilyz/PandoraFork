@@ -179,6 +179,7 @@ impl SettingsRoot {
 
 impl Render for SettingsRoot {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::background::notify_window_rendered(cx);
         let version = option_env!("PANDORA_RELEASE_VERSION").unwrap_or("Dev");
         let version_string = if let Some(git_rev) = option_env!("GIT_REVISION") {
             SharedString::new(format!("{} ({})", version, git_rev))
@@ -191,9 +192,18 @@ impl Render for SettingsRoot {
             PandoraIcon::Rocket
         };
 
+        let sidebar_surface = crate::theme_surfaces::SurfaceTheme::get(cx).sidebar.clone();
         let sidebar = v_flex()
+            .relative()
             .size_full()
             .p_3()
+            .bg(sidebar_surface.bg)
+            .text_color(cx.theme().sidebar_foreground)
+            .when(sidebar_surface.blur > 0.5 && crate::background::is_active(cx), |this| {
+                this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                    crate::interface_config::SurfaceKind::Sidebar,
+                ))
+            })
             .when(cfg!(target_os = "macos"), |this| this.pt_8())
             .gap_3()
             .child(Input::new(&self.search_state).prefix(PandoraIcon::Search).w_full())
@@ -216,7 +226,15 @@ impl Render for SettingsRoot {
             })
             .child(self.render_page(cx));
 
-        ResizePanel::new(&self.sidebar_state, sidebar, content)
+        let base_bg = crate::theme_surfaces::SurfaceTheme::get(cx).base_background;
+        let bg_layer = crate::background::render_background_layer(cx);
+
+        div()
+            .relative()
+            .size_full()
+            .bg(base_bg)
+            .child(bg_layer)
+            .child(ResizePanel::new(&self.sidebar_state, sidebar, content))
     }
 }
 
@@ -459,14 +477,15 @@ impl SettingsRoot {
                     item_elements.push(item_element);
                 }
 
-                let items = v_flex()
-                    .w_full()
-                    .p_3()
-                    .gap_3()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .rounded(cx.theme().radius_lg)
-                    .line_height(rems(1.0))
+                let items = crate::theme_surfaces::style_card(
+                    v_flex()
+                        .w_full()
+                        .p_3()
+                        .gap_3()
+                        .line_height(rems(1.0)),
+                    cx.theme().radius_lg,
+                    cx,
+                )
                     .when(has_backend_missing, |this| {
                         this.child(h_flex().gap_1().child(t::settings::loading()).child(Spinner::new()))
                     })

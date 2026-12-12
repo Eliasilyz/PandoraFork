@@ -29,7 +29,7 @@ pub fn open_update_prompt(
 
     let size = SharedString::from(size);
 
-    window.open_dialog(cx, move |dialog, _, _| {
+    crate::modals::open_dialog(window, cx, move |dialog, _, _| {
         let buttons = h_flex()
             .w_full()
             .gap_2()

@@ -231,15 +231,17 @@ impl RenderOnce for Preset {
         };
         let selected = InterfaceConfig::get(cx).quickplay_preset == self.0;
 
+        let card_surface = crate::theme_surfaces::SurfaceTheme::get(cx).cards.clone();
         v_flex().id(id).h_32().w_64()
-            .border_1()
             .rounded(cx.theme().radius)
+            .bg(card_surface.bg)
+            .when(card_surface.show_border, |this| this.border_1())
             .when_else(selected, |this| {
                 this.border_color(cx.theme().success.mix_oklab(transparent_white(), 0.4))
                     .bg(cx.theme().tokens.success.background.opacity(0.1))
                     .text_color(cx.theme().success)
             }, |this| {
-                this.border_color(cx.theme().border)
+                this.border_color(card_surface.border)
                     .hover(|style| style.bg(cx.theme().input.mix_oklab(cx.theme().transparent, 0.5)))
             })
             .text_xl()

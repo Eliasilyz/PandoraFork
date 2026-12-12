@@ -282,7 +282,7 @@ impl Render for Accounts {
                         InputState::new(window, cx).placeholder(t::account::uuid_random())
                     });
                     let backend_handle = backend_handle.clone();
-                    window.open_dialog(cx, move |dialog, _, cx| {
+                    crate::modals::open_dialog(window, cx, move |dialog, _, cx| {
                         let username = name_input.read(cx).value();
                         let valid_name = username.len() >= 1 && username.len() <= 16 &&
                             username.as_bytes().iter().all(|c| *c > 32 && *c < 127);

@@ -217,7 +217,7 @@ pub fn open(
 }
 
 fn open_error_dialog(title: SharedString, text: SharedString, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |modal, _, _| {
+    crate::modals::open_dialog(window, cx, move |modal, _, _| {
         modal.title(title.clone()).child(text.clone())
     });
 }
@@ -225,7 +225,7 @@ fn open_error_dialog(title: SharedString, text: SharedString, window: &mut Windo
 impl InstallDialog {
     fn show(self, window: &mut Window, cx: &mut App) {
         let install_dialog = cx.new(|_| self);
-        window.open_dialog(cx, move |modal, window, cx| {
+        crate::modals::open_dialog(window, cx, move |modal, window, cx| {
             install_dialog.update(cx, |this, cx| this.render(modal, window, cx))
         });
     }

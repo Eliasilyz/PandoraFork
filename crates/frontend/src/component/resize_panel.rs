@@ -192,10 +192,14 @@ impl Element for ResizePanel {
         };
         let border = if is_dragging {
             cx.theme().drag_border
+        } else if crate::theme_surfaces::SurfaceTheme::try_get(cx).is_some_and(|s| !s.sidebar.show_border) {
+            gpui::Hsla::transparent_black()
         } else {
             cx.theme().border
         };
-        window.paint_quad(gpui::fill(line_bounds, border));
+        if border.a > 0.001 {
+            window.paint_quad(gpui::fill(line_bounds, border));
+        }
 
         window.set_cursor_style(gpui::CursorStyle::ResizeLeftRight, hitbox);
 

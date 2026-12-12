@@ -272,15 +272,16 @@ impl InstanceList {
             });
 
         let theme = cx.theme();
-        v_flex()
-            .flex_1()
-            .p_2()
-            .gap_2()
-            .w_full()
-            .min_w_64()
-            .border_1()
-            .border_color(theme.border)
-            .rounded(theme.radius_lg)
+        crate::theme_surfaces::style_card(
+            v_flex()
+                .flex_1()
+                .p_2()
+                .gap_2()
+                .w_full()
+                .min_w_64(),
+            theme.radius_lg,
+            cx,
+        )
             .child(div().absolute().right_2().top_2().child(menu))
             .child(h_flex()
                 .w_full()

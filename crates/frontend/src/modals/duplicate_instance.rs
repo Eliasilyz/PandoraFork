@@ -121,7 +121,7 @@ pub fn open_duplicate_instance(
         DuplicateInstanceModalState::new(instance_id, instance_name, instances, backend_handle, window, cx)
     });
 
-    window.open_dialog(cx, move |modal, window, cx| {
+    crate::modals::open_dialog(window, cx, move |modal, window, cx| {
         cx.update_entity(&state, |state, cx| {
             state.render(modal, window, cx)
         })

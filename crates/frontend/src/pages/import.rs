@@ -155,13 +155,14 @@ impl Render for ImportPage {
         if let Some(import_from) = self.import_from {
             let label = t::import::from::label(import_from.name());
 
-            let mut import_box = v_flex()
-                .w_full()
-                .border_1()
-                .gap_2()
-                .p_2()
-                .rounded(cx.theme().radius_lg)
-                .border_color(cx.theme().border);
+            let mut import_box = crate::theme_surfaces::style_card(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .p_2(),
+                cx.theme().radius_lg,
+                cx,
+            );
 
             let pick_folder = cx.listener(move |_, _: &ClickEvent, _, cx| {
                 let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -215,12 +216,12 @@ impl Render for ImportPage {
                     page.import_instances = *checked;
                 })));
                 if self.import_instances {
-                    import_box = import_box.child(div()
-                        .w_full()
-                        .border_1()
-                        .p_2()
-                        .rounded(cx.theme().radius)
-                        .border_color(cx.theme().border)
+                    import_box = import_box.child(
+                        crate::theme_surfaces::style_card(
+                            div().w_full().p_2(),
+                            cx.theme().radius,
+                            cx,
+                        )
                         .max_h_64()
                         .child(v_flex().overflow_y_scrollbar().gap_2().children(
                             import_job.paths.iter().enumerate().map(|(index, path)| {

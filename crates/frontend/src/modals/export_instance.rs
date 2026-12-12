@@ -340,7 +340,7 @@ pub fn open_export_instance(
         ExportInstanceModalState::new(instance_id, instance_name, backend_handle, window, cx)
     });
 
-    window.open_dialog(cx, move |modal, window, cx| {
+    crate::modals::open_dialog(window, cx, move |modal, window, cx| {
         cx.update_entity(&state, |state, cx| {
             state.render(modal, window, cx)
         })

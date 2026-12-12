@@ -1,6 +1,7 @@
 use gpui::{prelude::FluentBuilder, *};
 use gpui_component::{ActiveTheme, Colorize, InteractiveElementExt, h_flex};
 
+#[cfg(not(windows))]
 use crate::icon::PandoraIcon;
 
 #[derive(IntoElement)]
@@ -19,15 +20,24 @@ impl RenderOnce for TitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state("title-bar-state", cx, |_, _| TitleBarState::default());
 
+        let top_bar = crate::theme_surfaces::SurfaceTheme::get(cx).top_bar.clone();
         let base = h_flex()
             .id("bar")
+            .relative()
             .w_full()
             .min_h(rems(3.5625))
             .max_h(rems(3.5625))
             .h(rems(3.5625))
             .p_4()
-            .border_b_1()
-            .border_color(cx.theme().border)
+            .bg(top_bar.bg)
+            .when(top_bar.show_border, |this| {
+                this.border_b_1().border_color(top_bar.border)
+            })
+            .when(top_bar.blur > 0.5 && crate::background::is_active(cx), |this| {
+                this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                    crate::interface_config::SurfaceKind::TopBar,
+                ))
+            })
             .text_xl();
 
         if self.content_only {

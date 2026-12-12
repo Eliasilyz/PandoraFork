@@ -40,7 +40,7 @@ pub fn open(request: ManualCurseforgeDownloadRequest, window: &mut Window, cx: &
 
     let modal_open = KeepAliveNotifySignal::new();
     let modal_open_handle = modal_open.create_handle();
-    window.open_dialog(cx, {
+    crate::modals::open_dialog(window, cx, {
         let dialog = dialog.clone();
         move |modal, window, cx| {
             dialog.update(cx, |this, cx| {

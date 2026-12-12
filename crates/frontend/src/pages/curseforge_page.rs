@@ -620,16 +620,16 @@ impl CurseforgeSearchPage {
                         }
                     });
 
-                let item = h_flex()
-                    .rounded_lg()
-                    .px_4()
-                    .py_2()
-                    .gap_4()
-                    .h_32()
-                    .bg(theme.background)
-                    .border_color(theme.border)
-                    .border_1()
-                    .size_full()
+                let item = crate::theme_surfaces::style_card(
+                    h_flex()
+                        .px_4()
+                        .py_2()
+                        .gap_4()
+                        .h_32()
+                        .size_full(),
+                    theme.radius_lg,
+                    cx,
+                )
                     .child(image.rounded_lg().size_16().min_w_16().min_h_16())
                     .child(
                         v_flex()
@@ -798,7 +798,7 @@ impl Render for CurseforgeSearchPage {
             .p_3()
             .pl_0()
             .child(top_bar)
-            .child(div().size_full().rounded_lg().border_1().border_color(theme.border).child(list));
+            .child(crate::theme_surfaces::style_card(div().size_full(), theme.radius_lg, cx).child(list));
 
         let disabled_color = cx.theme().button_foreground.opacity(0.5);
         let selection_button = |id: &'static str, selected: bool| -> Button {

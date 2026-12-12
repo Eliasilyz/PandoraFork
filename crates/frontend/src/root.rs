@@ -10,7 +10,7 @@ use bridge::{
     modal_action::ModalAction,
 };
 use gpui::{prelude::*, *};
-use gpui_component::{Root, Theme, scroll::ScrollableElement, v_flex};
+use gpui_component::{ActiveTheme, Root, Theme, scroll::ScrollableElement, v_flex};
 use rustc_hash::FxHashSet;
 use schema::quickplay::QuickplayPreset;
 use ustr::Ustr;
@@ -61,30 +61,39 @@ pub(crate)fn set_should_render_custom_titlebar(value: bool) {
 impl Render for LauncherRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(message) = &*self.data.panic_messages.deadlock_message.read() {
-            let purple = Hsla {
-                h: 0.8333333333,
-                s: 1.,
-                l: 0.25,
-                a: 1.,
-            };
-            return v_flex().size_full().text_color(gpui::white()).bg(purple).child(message.clone()).overflow_y_scrollbar().into_any_element();
+            return v_flex().size_full().text_color(cx.theme().danger_foreground).bg(cx.theme().magenta).child(message.clone()).overflow_y_scrollbar().into_any_element();
         }
         if let Some(message) = &*self.data.panic_messages.panic_message.read() {
-            return v_flex().size_full().text_color(gpui::white()).bg(gpui::blue()).child(message.clone()).overflow_y_scrollbar().into_any_element();
+            return v_flex().size_full().text_color(cx.theme().info_foreground).bg(cx.theme().info).child(message.clone()).overflow_y_scrollbar().into_any_element();
         }
         if self.data.backend_handle.is_closed() {
-            return v_flex().size_full().text_color(gpui::white()).bg(gpui::red()).child(t::system::backend_shutdown()).into_any_element();
+            return v_flex().size_full().text_color(cx.theme().danger_foreground).bg(cx.theme().danger).child(t::system::backend_shutdown()).into_any_element();
         }
+
+        crate::background::notify_window_rendered(cx);
 
         Theme::global_mut(cx).sheet.margin_top = Pixels::ZERO;
 
         let sheet_layer = Root::render_sheet_layer(window, cx);
         let dialog_layer = Root::render_dialog_layer(window, cx);
         let notification_layer = Root::render_notification_layer(window, cx);
+        let modal_blur = (sheet_layer.is_some() || dialog_layer.is_some())
+            && crate::theme_surfaces::SurfaceTheme::get(cx).modals.blur > 0.5
+            && crate::background::is_active(cx);
+        let base_bg = crate::theme_surfaces::SurfaceTheme::get(cx).base_background;
+        let bg_layer = crate::background::render_background_layer(cx);
 
         v_flex()
+            .relative()
             .size_full()
+            .bg(base_bg)
+            .child(bg_layer)
             .child(self.ui.clone())
+            .when(modal_blur, |this| {
+                this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                    crate::interface_config::SurfaceKind::Modals,
+                ))
+            })
             .children(sheet_layer)
             .children(dialog_layer)
             .children(notification_layer)

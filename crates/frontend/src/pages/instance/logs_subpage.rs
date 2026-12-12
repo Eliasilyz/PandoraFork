@@ -164,11 +164,11 @@ impl Render for InstanceLogsSubpage {
             .ml_1()
             .child(div().text_lg().child(t::instance::logs::title()));
 
-        let mut content = div()
-            .size_full()
-            .border_1()
-            .rounded(theme.radius)
-            .border_color(theme.border);
+        let mut content = crate::theme_surfaces::style_card(
+            div().size_full(),
+            theme.radius,
+            cx,
+        );
 
         if self.no_available_logs {
             content = content.child(h_flex().justify_center().size_full().text_lg().child(t::instance::logs::none()));
