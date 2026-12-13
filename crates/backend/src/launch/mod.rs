@@ -1278,6 +1278,18 @@ impl Launcher {
 
     fn search_for_java_binary(path: &Path) -> Option<PathBuf> {
         if path.is_file() {
+            if std::env::consts::OS == "windows"
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("java.exe"))
+            {
+                let javaw = path.with_file_name("javaw.exe");
+                if javaw.is_file() {
+                    return Some(javaw);
+                }
+            }
+
             return Some(path.to_path_buf());
         }
 
@@ -2230,6 +2242,8 @@ impl LaunchContext {
         }
 
         command.arg("com.moulberry.pandora.LaunchWrapper");
+        // Keep Discord's required game argument visible; the wrapper still launches the loader entry point from stdin.
+        command.arg("net.minecraft.client.main.Main");
 
         if let Some(path) = std::env::var_os("PATH") {
             let new_paths = std::env::split_paths(&path)
@@ -2493,4 +2507,27 @@ fn expand_forge_argument<'a>(argument: &'a str, map: &FxHashMap<String, OsString
         return Cow::Owned(builder);
     }
     Cow::Borrowed(OsStr::new(argument))
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::Launcher;
+
+    #[test]
+    fn explicit_java_executable_prefers_javaw_and_falls_back_when_missing() {
+        let directory = std::env::temp_dir().join(format!("pandora-java-path-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+
+        let java = directory.join("java.exe");
+        let javaw = directory.join("javaw.exe");
+        std::fs::write(&java, b"").unwrap();
+        std::fs::write(&javaw, b"").unwrap();
+
+        assert_eq!(Launcher::search_for_java_binary(&java), Some(javaw.clone()));
+
+        std::fs::remove_file(&javaw).unwrap();
+        assert_eq!(Launcher::search_for_java_binary(&java), Some(java.clone()));
+
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

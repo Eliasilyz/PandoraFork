@@ -13,7 +13,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub const MINECRAFT_DISCORD_APP_ID: &str = "356875570916753438";
+pub const MINECRAFT_DISCORD_APP_ID: &str = "1402418491272986635";
 
 const OP_HANDSHAKE: u32 = 0;
 const OP_FRAME: u32 = 1;
@@ -59,18 +59,7 @@ impl DiscordRpcManager {
         }
     }
 
-    pub fn set_target(&self, target: Option<DiscordPresenceTarget>) {
-        self.tx.send_if_modified(|current| {
-            if *current == target {
-                false
-            } else {
-                *current = target;
-                true
-            }
-        });
-    }
-
-    pub async fn shutdown(&self) {
+    pub fn set_target(&self, _target: Option<DiscordPresenceTarget>) {
         self.tx.send_if_modified(|current| {
             if current.is_none() {
                 false
@@ -79,6 +68,9 @@ impl DiscordRpcManager {
                 true
             }
         });
+    }
+
+    pub async fn shutdown(&self) {
         let notified = self.worker_done.notified();
         let _ = self.shutdown_tx.send(true);
         let _ = tokio::time::timeout(Duration::from_secs(1), notified).await;
@@ -700,6 +692,23 @@ mod tests {
     }
 
     #[test]
+    fn manager_does_not_publish_rpc_targets() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let manager = DiscordRpcManager::new(rt.handle());
+
+        manager.set_target(Some(DiscordPresenceTarget {
+            pid: 4242,
+            start_timestamp_secs: 1_700_000_000,
+        }));
+
+        assert_eq!(*manager.tx.borrow(), None);
+        rt.block_on(manager.shutdown());
+    }
+
+    #[test]
     fn frame_encode_and_read_roundtrip() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -707,7 +716,7 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let (mut client, mut server) = tokio::io::duplex(4096);
-            let payload = br#"{"v":1,"client_id":"356875570916753438"}"#;
+            let payload = br#"{"v":1,"client_id":"1402418491272986635"}"#;
             write_frame(&mut client, OP_HANDSHAKE, payload, IO_TIMEOUT).await.unwrap();
             let (op, read_payload) = read_frame(&mut server).await.unwrap();
             assert_eq!(op, OP_HANDSHAKE);
@@ -719,7 +728,7 @@ mod tests {
     fn handshake_and_activity_payloads_match_official_spec() {
         let handshake: Value = serde_json::from_slice(&build_handshake_payload()).unwrap();
         assert_eq!(handshake["v"], 1);
-        assert_eq!(handshake["client_id"], "356875570916753438");
+        assert_eq!(handshake["client_id"], "1402418491272986635");
 
         let set_payload: Value =
             serde_json::from_slice(&build_set_activity_payload(4242, Some(1700000123), "nonce-1")).unwrap();
