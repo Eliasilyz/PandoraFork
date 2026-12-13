@@ -5277,3 +5277,15 @@ hu = "mp"
 ru = "с"
 fr = "s"
 it = "s"
+[instance.mods_count.one]
+en = "1 Mod"
+[instance.mods_count.many]
+en = "${count: usize} Mods"
+[instance.last_played.today]
+en = "Last played: Today"
+[instance.last_played.yesterday]
+en = "Last played: Yesterday"
+[instance.last_played.days_ago]
+en = "Last played: ${days: i64} days ago"
+[instance.last_played.never]
+en = "Never played"

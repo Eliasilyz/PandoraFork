@@ -37,3 +37,8 @@ replace-with = "vendored-sources"
 
 [source.vendored-sources]
 directory = "vendor"
+
+[env]
+GITHUB_REPOSITORY_URL = "https://github.com/Eliasilyz/PandoraFork"
+GITHUB_REPOSTORY_URL = "https://github.com/Eliasilyz/PandoraFork"
+DISCORD_INVITE = "https://discord.gg/tKbuhU3yh4"

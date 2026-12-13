@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use bridge::{instance::InstanceStatus, message::MessageToBackend};
+use bridge::{instance::{ContentFolder, InstanceStatus}, message::MessageToBackend};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Icon, Sizable, StyledExt, button::{Button, ButtonVariants}, h_flex, menu::{DropdownMenu, PopupMenuItem}, separator::Separator, table::{Column, ColumnSort, TableDelegate, TableState}, v_flex
+    ActiveTheme, Icon, Sizable, StyledExt, button::{Button, ButtonCustomVariant, ButtonVariants}, h_flex, menu::{DropdownMenu, PopupMenuItem}, separator::Separator, table::{Column, ColumnSort, TableDelegate, TableState}, v_flex
 };
 use indexmap::IndexMap;
+use schema::loader::Loader;
 
 use crate::{
     component::{clipped_element::AnimatedClippedElement, reorderable::{Reorderable, ReorderableDragInfo, ReorderableState, SimpleDragPreview}, responsive_grid::ResponsiveGrid}, entity::{
@@ -16,6 +17,7 @@ use crate::{
 pub struct InstanceList {
     columns: Vec<Column>,
     items: Vec<InstanceEntry>,
+    search: String,
     reorderable_state: Entity<ReorderableState>,
     data: DataEntities,
     _instance_added_subscription: Subscription,
@@ -77,6 +79,7 @@ impl InstanceList {
                         .resizable(true),
                 ],
                 items,
+                search: String::new(),
                 reorderable_state: ReorderableState::new(window, cx),
                 data: data.clone(),
                 _instance_added_subscription,
@@ -87,13 +90,30 @@ impl InstanceList {
         })
     }
 
+    pub fn set_search(&mut self, query: &str) {
+        self.search = query.trim().to_lowercase();
+    }
+
+    fn visible_items(&self) -> impl Iterator<Item = &InstanceEntry> {
+        self.items.iter().filter(|item| {
+            self.search.is_empty() || item.name.to_lowercase().contains(&self.search)
+        })
+    }
+
     pub fn render_cards(&self, cx: &mut App) -> AnyElement {
         let mut by_group = IndexMap::<Option<Arc<str>>, Vec<Div>>::default();
 
-        for item in &self.items {
+        for item in self.visible_items() {
             let group = item.configuration.group.clone();
             let rendered = self.render_card(item, cx);
             by_group.entry(group).or_default().push(rendered);
+        }
+
+        if by_group.is_empty() && !self.search.is_empty() {
+            return div()
+                .text_color(cx.theme().muted_foreground)
+                .child(t::common::no_results())
+                .into_any_element();
         }
 
         let size = Size::new(
@@ -117,7 +137,8 @@ impl InstanceList {
                 std::usize::MAX
             });
 
-            if size_without_no_group == 1 {
+            // No reordering while searching: it would save only the visible groups' order
+            if size_without_no_group <= 1 || !self.search.is_empty() {
                 v_flex()
                     .w_full()
                     .gap_2()
@@ -230,29 +251,66 @@ impl InstanceList {
 
     fn render_card(&self, item: &InstanceEntry, cx: &mut App) -> Div {
         let index = item.id.index;
+        let loader = item.configuration.loader;
         let loader_and_version = format!(
             "{} {}",
-            item.configuration.loader.pretty_name(),
+            loader.pretty_name(),
             item.configuration.minecraft_version.as_str(),
         );
 
+        // Mods are loaded lazily by the backend, so ask for them and hide the badge until they arrive
+        let mod_count = if loader == Loader::Vanilla {
+            None
+        } else {
+            item.content_states.observe(ContentFolder::Mods);
+            item.content[ContentFolder::Mods].read(cx).as_ref().map(|mods| mods.len())
+        };
+
+        // `item` is a snapshot, playtime updates only reach the live entity
+        let last_played_ms = self.data.instances.read(cx).entries.get(&item.id)
+            .and_then(|entry| entry.read(cx).playtime.last_played_unix_ms);
+
         let icon = if let Some(icon) = item.icon.clone() {
-            let transform = png_render_cache::ImageTransformation::Resize { width: 64, height: 64 };
+            let transform = png_render_cache::ImageTransformation::Resize { width: 160, height: 160 };
             png_render_cache::render_with_transform(icon, transform, cx)
-                .rounded(cx.theme().radius).size_16().min_w_16().min_h_16().into_any_element()
+                .rounded(cx.theme().radius_lg).size_20().min_w_20().min_h_20().into_any_element()
         } else {
             let icon_path = item.configuration.instance_fallback_icon
                 .map(|s| s.as_str())
                 .unwrap_or("icons/box.svg");
-            Icon::default().path(icon_path).size_16().min_w_16().min_h_16().into_any_element()
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size_20()
+                .min_w_20()
+                .min_h_20()
+                .rounded(cx.theme().radius_lg)
+                .bg(cx.theme().secondary)
+                .child(Icon::default().path(icon_path).size_16())
+                .into_any_element()
         };
 
-        let play_button = render_play_button(item, index, self.data.clone());
+        let play_button = render_play_button(item, index, self.data.clone())
+            .when(item.status == InstanceStatus::NotRunning, |this| {
+                solid_green(this, cx).icon(PandoraIcon::Play)
+            });
+
+        let view_button = Button::new(("view", index))
+            .outline()
+            .icon(PandoraIcon::ExternalLink)
+            .label(t::instance::view())
+            .on_click({
+                let name = item.name.clone();
+                move |_, window, cx| {
+                    root::switch_page(ui::PageType::InstancePage { name: name.clone() },
+                        &[ui::PageType::Instances], window, cx);
+                }
+            });
 
         let menu = Button::new(("menu", index))
-            .ghost()
-            .small()
-            .icon(PandoraIcon::Menu)
+            .outline()
+            .icon(PandoraIcon::Ellipsis)
             .dropdown_menu_with_anchor(Anchor::TopRight, {
                 let instance = item.clone();
                 let data = self.data.clone();
@@ -272,39 +330,93 @@ impl InstanceList {
             });
 
         let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let badge_bg = theme.secondary;
+        let badge_radius = theme.radius;
+        let badge = move |label: String| {
+            div()
+                .px_2()
+                .py_0p5()
+                .rounded(badge_radius)
+                .bg(badge_bg)
+                .text_sm()
+                .whitespace_nowrap()
+                .child(label)
+        };
+
         crate::theme_surfaces::style_card(
             v_flex()
                 .flex_1()
-                .p_2()
-                .gap_2()
+                .p_4()
+                .gap_3()
                 .w_full()
-                .min_w_64(),
+                .min_w_80(),
             theme.radius_lg,
             cx,
         )
-            .child(div().absolute().right_2().top_2().child(menu))
+            .child(h_flex()
+                .w_full()
+                .items_start()
+                .gap_3()
+                .child(icon)
+                .child(v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1p5()
+                    .child(div()
+                        .w_full()
+                        .truncate()
+                        .text_lg()
+                        .font_semibold()
+                        .child(item.name.clone()))
+                    .child(h_flex()
+                        .gap_1p5()
+                        .child(badge(loader_and_version))
+                        .when_some(mod_count, |this, count| {
+                            this.child(badge(if count == 1 {
+                                t::instance::mods_count::one().to_string()
+                            } else {
+                                t::instance::mods_count::many(count).to_string()
+                            }))
+                        }))
+                    .child(div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(format_last_played(last_played_ms)))
+                )
+            )
             .child(h_flex()
                 .w_full()
                 .gap_2()
-                .child(icon)
-                .child(v_flex()
-                    .truncate()
-                    .w_full()
-                    .child(item.name.clone())
-                    .child(loader_and_version)
-                    .pr_6()
-                )
-            ).child(h_flex()
-                .gap_2()
-                .child(play_button.flex_1().small())
-                .child(Button::new(("view", index)).flex_1().small().info().label(t::instance::view()).on_click({
-                    let name = item.name.clone();
-                    move |_, window, cx| {
-                        root::switch_page(ui::PageType::InstancePage { name: name.clone() },
-                            &[ui::PageType::Instances], window, cx);
-                    }
-                })))
+                .child(play_button.flex_1())
+                .child(view_button.flex_1())
+                .child(menu))
+    }
+}
 
+/// Filled green button. gpui_component's own variants only paint a soft tint,
+/// so the background is set directly and the variant supplies the hover/active colors
+pub(crate) fn solid_green(button: Button, cx: &App) -> Button {
+    let green: Hsla = rgb(0x10b07c).into();
+    let variant = ButtonCustomVariant::new(cx)
+        .color(green)
+        .foreground(gpui::white())
+        .hover(green.opacity(0.85))
+        .active(green.opacity(0.7));
+    button.custom(variant).bg(green)
+}
+
+fn format_last_played(last_played_unix_ms: Option<i64>) -> String {
+    let Some(date_time) = last_played_unix_ms.and_then(chrono::DateTime::from_timestamp_millis) else {
+        return t::instance::last_played::never().to_string();
+    };
+
+    // Compare calendar days in local time, not 24 hour periods
+    let played_on = date_time.with_timezone(&chrono::Local).date_naive();
+    match (chrono::Local::now().date_naive() - played_on).num_days() {
+        ..=0 => t::instance::last_played::today().to_string(),
+        1 => t::instance::last_played::yesterday().to_string(),
+        days => t::instance::last_played::days_ago(days).to_string(),
     }
 }
 
@@ -314,7 +426,7 @@ impl TableDelegate for InstanceList {
     }
 
     fn rows_count(&self, _cx: &App) -> usize {
-        self.items.len()
+        self.visible_items().count()
     }
 
     fn column(&self, col_ix: usize, _cx: &App) -> gpui_component::table::Column {
@@ -344,7 +456,9 @@ impl TableDelegate for InstanceList {
     }
 
     fn render_td(&mut self, row_ix: usize, col_ix: usize, _window: &mut Window, _cx: &mut Context<TableState<Self>>) -> impl IntoElement {
-        let item = &self.items[row_ix];
+        let Some(item) = self.visible_items().nth(row_ix) else {
+            return div().into_any_element();
+        };
         if let Some(col) = self.columns.get(col_ix) {
             match col.key.as_ref() {
                 "name" => item.name.clone().into_any_element(),
