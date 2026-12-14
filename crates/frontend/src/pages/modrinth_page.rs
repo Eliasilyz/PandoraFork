@@ -4,11 +4,11 @@ use bridge::{install::{ContentDownload, ContentInstall, ContentInstallFile, Inst
 use enumset::EnumSet;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Icon, Selectable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, v_flex
+    ActiveTheme, Icon, Selectable, Sizable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, switch::Switch, v_flex
 };
 use rustc_hash::FxHashMap;
 use schema::{content::{ContentInstallReason, ContentSource}, loader::Loader, modrinth::{
-    ModrinthHit, ModrinthProjectType, ModrinthSearchIndex, ModrinthSearchRequest, ModrinthSearchResult, ModrinthSideRequirement
+    ModrinthHit, ModrinthProjectType, ModrinthSearchIndex, ModrinthSearchRequest, ModrinthSearchResult, ModrinthSideRequirement, build_search_facets
 }};
 use ustr::Ustr;
 use strum::IntoEnumIterator;
@@ -34,6 +34,8 @@ pub struct ModrinthSearchPage {
     _meta_reload_task: Task<()>,
     filter_loaders: EnumSet<Loader>,
     filter_categories: BTreeSet<&'static str>,
+    filter_client_side: bool,
+    filter_server_side: bool,
     sort_option: ModrinthSearchIndex,
     show_categories: Arc<AtomicBool>,
     show_sort_options: Arc<AtomicBool>,
@@ -41,6 +43,7 @@ pub struct ModrinthSearchPage {
     specific_installed_content_by_project: enum_map::EnumMap<ContentFolder, FxHashMap<Arc<str>, Vec<InstalledContent>>>,
     all_installed_content_by_project: FxHashMap<Arc<str>, Vec<InstalledContent>>,
     last_search: Arc<str>,
+    search_generation: u64,
     scroll_handle: UniformListScrollHandle,
     search_error: Option<SharedString>,
     image_cache: Entity<RetainAllImageCache>,
@@ -214,6 +217,8 @@ impl ModrinthSearchPage {
             _meta_reload_task: Task::ready(()),
             filter_loaders: Default::default(),
             filter_categories: Default::default(),
+            filter_client_side: false,
+            filter_server_side: false,
             sort_option: ModrinthSearchIndex::default(),
             show_categories: Arc::new(AtomicBool::new(false)),
             show_sort_options: Arc::new(AtomicBool::new(false)),
@@ -221,6 +226,7 @@ impl ModrinthSearchPage {
             specific_installed_content_by_project,
             all_installed_content_by_project,
             last_search: Arc::from(""),
+            search_generation: 0,
             scroll_handle: UniformListScrollHandle::new(),
             search_error: None,
             image_cache: RetainAllImageCache::new(cx),
@@ -288,6 +294,22 @@ impl ModrinthSearchPage {
         self.reload(cx);
     }
 
+    fn set_filter_client_side(&mut self, client_side: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter_client_side == client_side {
+            return;
+        }
+        self.filter_client_side = client_side;
+        self.reload(cx);
+    }
+
+    fn set_filter_server_side(&mut self, server_side: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.filter_server_side == server_side {
+            return;
+        }
+        self.filter_server_side = server_side;
+        self.reload(cx);
+    }
+
     fn set_sort_option(&mut self, sort_option: ModrinthSearchIndex, _window: &mut Window, cx: &mut Context<Self>) {
         if self.sort_option == sort_option {
             return;
@@ -297,6 +319,10 @@ impl ModrinthSearchPage {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        // Any response from an older request must be ignored, even if the
+        // current request cannot be replaced until that response arrives.
+        self.search_generation = self.search_generation.wrapping_add(1);
+
         if self.loading.is_some() {
             self.pending_reload = true;
             return;
@@ -347,50 +373,35 @@ impl ModrinthSearchPage {
 
         let offset = if self.pending_clear { 0 } else { self.hits.len() };
 
-        let mut facets = format!("[[\"project_type={}\"]", project_type);
+        let is_mod =
+            filter_project_type == ModrinthProjectType::Mod || filter_project_type == ModrinthProjectType::Modpack;
+        let game_version = if is_mod
+            && let Some(filter_version) = self.filter_version
+            && modrinth_filter_version
+        {
+            Some(filter_version.as_str())
+        } else {
+            None
+        };
 
-        let is_mod = filter_project_type == ModrinthProjectType::Mod || filter_project_type == ModrinthProjectType::Modpack;
-        if is_mod && let Some(filter_version) = self.filter_version && modrinth_filter_version {
-            facets.push_str(",[\"versions=");
-            facets.push_str(&filter_version);
-            facets.push_str("\"]");
-        }
+        let loader_ids: Vec<&str> = if is_mod {
+            self.filter_loaders.iter().map(|loader| loader.as_modrinth_loader().id()).collect()
+        } else {
+            Vec::new()
+        };
+        let category_ids: Vec<&str> = self.filter_categories.iter().copied().collect();
 
-        if !self.filter_loaders.is_empty() && is_mod {
-            facets.push_str(",[");
-
-            let mut first = true;
-            for loader in self.filter_loaders {
-                if first {
-                    first = false;
-                } else {
-                    facets.push(',');
-                }
-                facets.push_str("\"categories:");
-                facets.push_str(loader.as_modrinth_loader().id());
-                facets.push('"');
-            }
-            facets.push(']');
-        }
-
-        if !self.filter_categories.is_empty() {
-            facets.push_str(",[");
-
-            let mut first = true;
-            for category in &self.filter_categories {
-                if first {
-                    first = false;
-                } else {
-                    facets.push(',');
-                }
-                facets.push_str("\"categories:");
-                facets.push_str(*category);
-                facets.push('"');
-            }
-            facets.push(']');
-        }
-
-        facets.push(']');
+        // Environment filters are only shown for regular mods, so do not apply
+        // stale toggle state to other project types.
+        let environment_filters_visible = filter_project_type == ModrinthProjectType::Mod;
+        let facets = build_search_facets(
+            project_type,
+            game_version,
+            &loader_ids,
+            &category_ids,
+            environment_filters_visible && self.filter_client_side,
+            environment_filters_visible && self.filter_server_side,
+        );
 
         let request = ModrinthSearchRequest {
             query,
@@ -400,36 +411,40 @@ impl ModrinthSearchPage {
             limit: 20,
         };
 
+        let generation = self.search_generation;
         let data = FrontendMetadata::request(&self.data.metadata, MetadataRequest::ModrinthSearch(request), cx);
 
         let result: FrontendMetadataResult<ModrinthSearchResult> = data.read(cx).result();
         match result {
             FrontendMetadataResult::Loading => {
-                let subscription = cx.observe(&data, |page, data, cx| {
+                let subscription = cx.observe(&data, move |page, data, cx| {
                     let result: FrontendMetadataResult<ModrinthSearchResult> = data.read(cx).result();
+                    let is_current = page.search_generation == generation;
                     match result {
                         FrontendMetadataResult::Loading => {},
                         FrontendMetadataResult::Loaded(result) => {
-                            if !page.pending_reload {
+                            if is_current && !page.pending_reload {
                                 page.apply_search_data(result);
                             }
                             page.loading = None;
                             cx.notify();
                         },
                         FrontendMetadataResult::Error(shared_string, alive) => {
-                            page.search_error = Some(shared_string);
-                            page.loading = None;
+                            if is_current {
+                                page.search_error = Some(shared_string);
 
-                            if let Some(alive) = alive {
-                                page._meta_reload_task = cx.spawn(async move |page, cx| {
-                                    alive.await_notification().await;
-                                    let _ = page.update(cx, |page, cx| {
-                                        page.load_more(cx);
-                                        cx.notify();
+                                if let Some(alive) = alive {
+                                    page._meta_reload_task = cx.spawn(async move |page, cx| {
+                                        alive.await_notification().await;
+                                        let _ = page.update(cx, |page, cx| {
+                                            page.load_more(cx);
+                                            cx.notify();
+                                        });
                                     });
-                                });
+                                }
                             }
 
+                            page.loading = None;
                             cx.notify();
                         },
                     }
@@ -1010,6 +1025,39 @@ impl Render for ModrinthSearchPage {
             None
         };
 
+        let environment_filters = if filter_project_type == ModrinthProjectType::Mod {
+            Some(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(t::instance::content::environment()),
+                    )
+                    .child(
+                        Switch::new("filter-client-side")
+                            .small()
+                            .checked(self.filter_client_side)
+                            .label(t::instance::content::client_side())
+                            .on_click(cx.listener(|page, checked, window, cx| {
+                                page.set_filter_client_side(*checked, window, cx);
+                            })),
+                    )
+                    .child(
+                        Switch::new("filter-server-side")
+                            .small()
+                            .checked(self.filter_server_side)
+                            .label(t::instance::content::server_side())
+                            .on_click(cx.listener(|page, checked, window, cx| {
+                                page.set_filter_server_side(*checked, window, cx);
+                            })),
+                    ),
+            )
+        } else {
+            None
+        };
+
         let parameters = v_flex()
             .h_full()
             .overflow_y_scrollbar()
@@ -1020,6 +1068,7 @@ impl Render for ModrinthSearchPage {
             .child(type_button_group)
             .when_some(loader_button_group, |this, group| this.child(group))
             .when_some(filter_version_toggle, |this, button| this.child(button))
+            .when_some(environment_filters, |this, filters| this.child(filters))
             .child(category)
             .child(sort);
 

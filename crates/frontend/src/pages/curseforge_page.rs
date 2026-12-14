@@ -4,7 +4,7 @@ use bridge::{install::{ContentDownload, ContentInstall, ContentInstallFile, Inst
 use enumset::EnumSet;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Selectable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, v_flex
+    ActiveTheme, Disableable, Selectable, Sizable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, switch::Switch, v_flex
 };
 use rustc_hash::FxHashMap;
 use schema::{content::{ContentInstallReason, ContentSource}, curseforge::{CurseforgeClassId, CurseforgeHit, CurseforgeSearchRequest, CurseforgeSearchResult, CurseforgeSortField}, loader::Loader};
@@ -937,6 +937,42 @@ impl Render for CurseforgeSearchPage {
             None
         };
 
+        // CurseForge's mod search response does not contain reliable
+        // client/server environment information, so these filters stay
+        // disabled instead of guessing values client-side.
+        let environment_filters = if filter_project_type == CurseforgeClassId::Mod {
+            let reason = t::instance::content::environment_unavailable_curseforge();
+            Some(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child(t::instance::content::environment()),
+                    )
+                    .child(
+                        Switch::new("filter-client-side")
+                            .small()
+                            .checked(false)
+                            .disabled(true)
+                            .label(t::instance::content::client_side())
+                            .tooltip(reason),
+                    )
+                    .child(
+                        Switch::new("filter-server-side")
+                            .small()
+                            .checked(false)
+                            .disabled(true)
+                            .label(t::instance::content::server_side())
+                            .tooltip(reason),
+                    )
+                    .child(div().text_xs().text_color(theme.muted_foreground).child(reason)),
+            )
+        } else {
+            None
+        };
+
         let parameters = v_flex()
             .h_full()
             .overflow_y_scrollbar()
@@ -947,6 +983,7 @@ impl Render for CurseforgeSearchPage {
             .child(type_button_group)
             .when_some(loader_button_group, |this, group| this.child(group))
             .when_some(filter_version_toggle, |this, button| this.child(button))
+            .when_some(environment_filters, |this, filters| this.child(filters))
             .child(category)
             .child(sort);
 

@@ -3138,6 +3138,14 @@ sv = "Sortera efter"
 ru = "Сортировка"
 fr = "Trier par"
 it = "Ordina per"
+[instance.content.environment]
+en = "Environment"
+[instance.content.client_side]
+en = "Client Side"
+[instance.content.server_side]
+en = "Server Side"
+[instance.content.environment_unavailable_curseforge]
+en = "CurseForge does not provide reliable client/server environment data, so these filters are unavailable for this source."
 [instance.content.downloads.b]
 # Billion
 en = "${num: f64}B Downloads"

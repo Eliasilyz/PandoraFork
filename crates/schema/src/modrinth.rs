@@ -17,6 +17,108 @@ pub struct ModrinthSearchRequest {
     pub limit: usize,
 }
 
+/// Environment values for projects that can run on the client, either because
+/// the client is required or because it is optional.
+const CLIENT_ENVIRONMENTS: &[&str] = &[
+    "client_and_server",
+    "client_only",
+    "client_only_server_optional",
+    "singleplayer_only",
+    "client_or_server",
+    "client_or_server_prefers_both",
+];
+
+/// Environment values for projects that can run on the server, either because
+/// the server is required or because it is optional.
+const SERVER_ENVIRONMENTS: &[&str] = &[
+    "client_and_server",
+    "client_only_server_optional",
+    "server_only",
+    "server_only_client_optional",
+    "dedicated_server_only",
+    "client_or_server",
+    "client_or_server_prefers_both",
+];
+
+fn push_environment_facet(facets: &mut String, environments: &[&str]) {
+    facets.push_str(",[");
+    for (index, environment) in environments.iter().enumerate() {
+        if index > 0 {
+            facets.push(',');
+        }
+        facets.push_str("\"environment:");
+        facets.push_str(environment);
+        facets.push('"');
+    }
+    facets.push(']');
+}
+
+/// Builds the `facets` query parameter for a Modrinth project search.
+///
+/// Every inner array is joined with OR and the arrays themselves are joined
+/// with AND. Environment filters therefore combine with the project type,
+/// version, loader and category facets instead of replacing them.
+///
+/// Modrinth deprecated the `client_side` and `server_side` facets in favour of
+/// `environment`, so filtering is expressed with the current facet. Only the
+/// environments with a reliable client/server side are listed; `unknown` is
+/// deliberately excluded.
+pub fn build_search_facets(
+    project_type: &str,
+    game_version: Option<&str>,
+    loaders: &[&str],
+    categories: &[&str],
+    client_side: bool,
+    server_side: bool,
+) -> String {
+    let mut facets = String::from("[[\"project_type=");
+    facets.push_str(project_type);
+    facets.push_str("\"]");
+
+    if let Some(game_version) = game_version {
+        facets.push_str(",[\"versions=");
+        facets.push_str(game_version);
+        facets.push_str("\"]");
+    }
+
+    if !loaders.is_empty() {
+        facets.push_str(",[");
+        for (index, loader) in loaders.iter().enumerate() {
+            if index > 0 {
+                facets.push(',');
+            }
+            facets.push_str("\"categories:");
+            facets.push_str(loader);
+            facets.push('"');
+        }
+        facets.push(']');
+    }
+
+    if !categories.is_empty() {
+        facets.push_str(",[");
+        for (index, category) in categories.iter().enumerate() {
+            if index > 0 {
+                facets.push(',');
+            }
+            facets.push_str("\"categories:");
+            facets.push_str(category);
+            facets.push('"');
+        }
+        facets.push(']');
+    }
+
+    if client_side {
+        push_environment_facet(&mut facets, CLIENT_ENVIRONMENTS);
+    }
+
+    if server_side {
+        push_environment_facet(&mut facets, SERVER_ENVIRONMENTS);
+    }
+
+    facets.push(']');
+    facets
+}
+
 #[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub struct ModrinthProjectVersionsRequest {
     pub project_id: Arc<str>,
@@ -345,4 +447,50 @@ pub struct ModrinthGalleryImage {
     pub featured: bool,
     pub title: Option<Arc<str>>,
     pub description: Option<Arc<str>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mod_facets(client_side: bool, server_side: bool) -> String {
+        build_search_facets("mod", None, &[], &[], client_side, server_side)
+    }
+
+    #[test]
+    fn search_facets_without_environment_filters() {
+        assert_eq!(mod_facets(false, false), "[[\"project_type=mod\"]]");
+    }
+
+    #[test]
+    fn search_facets_with_client_side_filter() {
+        assert_eq!(
+            mod_facets(true, false),
+            "[[\"project_type=mod\"],[\"environment:client_and_server\",\"environment:client_only\",\"environment:client_only_server_optional\",\"environment:singleplayer_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"]]"
+        );
+    }
+
+    #[test]
+    fn search_facets_with_server_side_filter() {
+        assert_eq!(
+            mod_facets(false, true),
+            "[[\"project_type=mod\"],[\"environment:client_and_server\",\"environment:client_only_server_optional\",\"environment:server_only\",\"environment:server_only_client_optional\",\"environment:dedicated_server_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"]]"
+        );
+    }
+
+    #[test]
+    fn search_facets_with_both_environment_filters() {
+        assert_eq!(
+            mod_facets(true, true),
+            "[[\"project_type=mod\"],[\"environment:client_and_server\",\"environment:client_only\",\"environment:client_only_server_optional\",\"environment:singleplayer_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"],[\"environment:client_and_server\",\"environment:client_only_server_optional\",\"environment:server_only\",\"environment:server_only_client_optional\",\"environment:dedicated_server_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"]]"
+        );
+    }
+
+    #[test]
+    fn environment_filters_combine_with_existing_facets() {
+        assert_eq!(
+            build_search_facets("mod", Some("1.20.1"), &["fabric", "forge"], &["adventure"], true, true),
+            "[[\"project_type=mod\"],[\"versions=1.20.1\"],[\"categories:fabric\",\"categories:forge\"],[\"categories:adventure\"],[\"environment:client_and_server\",\"environment:client_only\",\"environment:client_only_server_optional\",\"environment:singleplayer_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"],[\"environment:client_and_server\",\"environment:client_only_server_optional\",\"environment:server_only\",\"environment:server_only_client_optional\",\"environment:dedicated_server_only\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"]]"
+        );
+    }
 }
