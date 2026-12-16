@@ -13,9 +13,6 @@ concurrency:
   group: canary
   cancel-in-progress: true
 
-env:
-  BIN_NAME: pandora_launcher
-
 jobs:
   build:
     strategy:
@@ -58,14 +55,18 @@ jobs:
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.platform.target }}
 
-      - name: Prepare asset
+      - name: Install cargo-packager
         shell: bash
-        run: |
-          mkdir dist
-          cp "target/${{ matrix.platform.target }}/release/${BIN_NAME}${{ matrix.platform.binext }}" \
-             "dist/${BIN_NAME}-${{ matrix.platform.os_name }}${{ matrix.platform.binext }}"
+        run: command -v cargo-packager || cargo install cargo-packager --locked
 
-      - uses: actions/upload-artifact@v4
+      - name: Package portable and installer
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: bash scripts/package.sh ${{ matrix.platform.os_name }} ${{ matrix.platform.target }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform.os_name }}
           path: dist/*
