@@ -10,7 +10,7 @@ target=${2:?"target belum diisi"}
 ext=""
 case "$os_name" in
     Linux-*)
-        formats='"deb", "appimage"'
+        formats='"deb"'
         icons='"package/windows_icons/icon_16x16.png", "package/windows_icons/icon_32x32.png", "package/windows_icons/icon_48x48.png", "package/windows_icons/icon_256x256.png"'
         extra=""
         ;;
@@ -58,7 +58,6 @@ cargo packager --config '{
 
 case "$os_name" in
     Linux-*)
-        cp target/package/*.AppImage "dist/PandoraLauncher-$os_name.AppImage"
         cp target/package/*.deb "dist/PandoraLauncher-$os_name.deb"
         ;;
     Windows-*)
