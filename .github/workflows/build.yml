@@ -10,7 +10,7 @@ on:
 jobs:
   build:
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         platform:
           - os_name: Linux-x86_64
@@ -56,8 +56,6 @@ jobs:
 
       - name: Package portable and installer
         shell: bash
-        env:
-          APPIMAGE_EXTRACT_AND_RUN: 1
         run: bash scripts/package.sh ${{ matrix.platform.os_name }} ${{ matrix.platform.target }}
 
       - name: Upload artifacts
