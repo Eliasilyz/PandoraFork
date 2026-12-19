@@ -25,6 +25,7 @@ mod log_reader;
 mod metadata;
 mod mod_metadata;
 mod mod_profiles;
+mod mod_source_lookup;
 mod id_slab;
 mod persistent;
 mod quickplay_presets;

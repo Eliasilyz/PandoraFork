@@ -657,9 +657,9 @@ impl BackendState {
                 }
             },
             MessageToBackend::UpdateCheck { instance: id, modal_action } => {
-                let (loader, version, update_channel) = if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                let (loader, version, update_channel, instance_mod_sources) = if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
                     let configuration = instance.configuration.get();
-                    (configuration.loader, configuration.minecraft_version, configuration.update_channel)
+                    (configuration.loader, configuration.minecraft_version, configuration.update_channel, instance.mod_sources.get().clone())
                 } else {
                     self.send.send_error("Can't update instance, unknown id");
                     modal_action.set_finished_with_error("Can't update instance, unknown id".into());
@@ -698,7 +698,8 @@ impl BackendState {
                 { // Scope is needed so await doesn't complain about the non-send RwLockReadGuard
                     let sources = self.mod_metadata_manager.read_content_sources();
                     for summary in content.iter() {
-                        let source = sources.get(&summary.content_summary.hash);
+                        let global_source = sources.get(&summary.content_summary.hash);
+                        let source = instance_mod_sources.resolve(&summary.content_summary.hash, &global_source);
                         let semaphore = &semaphore;
                         let meta = &meta;
                         let tracker = &tracker;
@@ -1031,6 +1032,144 @@ impl BackendState {
                 }
                 modal_action.set_finished();
                 self.send.send(MessageToFrontend::Refresh);
+            },
+            MessageToBackend::LookupModSource { instance: id, content_id, custom_query, force_refresh, result } => {
+                let lookup_input = {
+                    let mut instance_state = self.instance_state.write();
+                    let Some(instance) = instance_state.instances.get_mut(id) else {
+                        let _ = result.send(bridge::source_lookup::ModSourceLookupResponse {
+                            error: Some("Instance no longer exists.".into()),
+                            ..Default::default()
+                        });
+                        return;
+                    };
+                    let (file_path, hash, mod_id, name, filename) = {
+                        let Some((summary, folder)) = instance.try_get_content(content_id) else {
+                            let _ = result.send(bridge::source_lookup::ModSourceLookupResponse {
+                                error: Some("Mod could not be found in this instance.".into()),
+                                ..Default::default()
+                            });
+                            return;
+                        };
+                        let folder_path = if folder == ContentFolder::Mods && instance.frozen_mods_folder {
+                            instance.root_path.join("original_mods")
+                        } else {
+                            instance.content_state[folder].path.to_path_buf()
+                        };
+                        (
+                            summary.relative_path.to_path(&folder_path),
+                            summary.content_summary.hash,
+                            summary.content_summary.id.clone(),
+                            summary.content_summary.name.clone(),
+                            summary.filename.clone(),
+                        )
+                    };
+                    let config = instance.configuration.get();
+                    crate::mod_source_lookup::LookupModInput {
+                        file_path,
+                        hash,
+                        mod_id,
+                        name,
+                        filename,
+                        loader: config.loader,
+                        mc_version: config.minecraft_version,
+                        custom_query,
+                        force_refresh,
+                    }
+                };
+
+                let response = crate::mod_source_lookup::lookup_single_mod_source(self.meta.clone(), lookup_input).await;
+                let _ = result.send(response);
+            },
+            MessageToBackend::ScanUnknownModSources { instance: id, result } => {
+                let Some(summaries) = Instance::load_content(self.clone(), id, ContentFolder::Mods).await else {
+                    let _ = result.send(bridge::source_lookup::BulkSourceScanResponse {
+                        error: Some("Could not load mods for this instance.".into()),
+                        ..Default::default()
+                    });
+                    return;
+                };
+
+                let scan_inputs = {
+                    let instance_state = self.instance_state.read();
+                    let Some(instance) = instance_state.instances.get(id) else {
+                        let _ = result.send(bridge::source_lookup::BulkSourceScanResponse {
+                            error: Some("Instance no longer exists.".into()),
+                            ..Default::default()
+                        });
+                        return;
+                    };
+                    let folder_path = if instance.frozen_mods_folder {
+                        instance.root_path.join("original_mods")
+                    } else {
+                        instance.content_state[ContentFolder::Mods].path.to_path_buf()
+                    };
+
+                    summaries
+                        .iter()
+                        .filter(|s| !s.content_source.is_known())
+                        .map(|s| {
+                            let display_name = s
+                                .content_summary
+                                .name
+                                .clone()
+                                .unwrap_or_else(|| s.filename.clone());
+                            crate::mod_source_lookup::BulkScanInput {
+                                content_id: s.id,
+                                filename_hash: s.filename_hash,
+                                file_path: s.relative_path.to_path(&folder_path),
+                                hash: s.content_summary.hash,
+                                display_name,
+                                filename: s.filename.clone(),
+                                mod_id: s.content_summary.id.clone(),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                };
+
+                let response = crate::mod_source_lookup::scan_unknown_mod_sources(self.meta.clone(), scan_inputs).await;
+                let _ = result.send(response);
+            },
+            MessageToBackend::SetModSources { instance: id, updates } => {
+                if updates.is_empty() {
+                    return;
+                }
+
+                let mut instance_state = self.instance_state.write();
+                let Some(instance) = instance_state.instances.get_mut(id) else {
+                    self.send.send_error("Can't save mod source, unknown instance");
+                    return;
+                };
+
+                let config = instance.configuration.get();
+                let (loader, version) = (config.loader, config.minecraft_version);
+
+                let mut cleared_or_changed = Vec::new();
+                instance.mod_sources.modify(|mod_sources| {
+                    for update in &updates {
+                        let saved = schema::content::SavedModSource {
+                            source: update.source.clone(),
+                            version_id: update.version_id.clone(),
+                            file_id: update.file_id,
+                        };
+                        mod_sources.set_by_hash(&update.hash, saved);
+                        cleared_or_changed.push(update.hash);
+                    }
+                });
+
+                {
+                    let mut meta_updates = self.mod_metadata_manager.updates.write();
+                    for hash in &cleared_or_changed {
+                        meta_updates.remove(&ContentUpdateKey {
+                            hash: *hash,
+                            loader,
+                            version,
+                        });
+                        crate::mod_source_lookup::invalidate_cache_for_hash(hash);
+                    }
+                }
+
+                instance.mark_content_dirty(self, ContentFolder::Mods, FolderChanges::all_dirty(), true);
             },
             MessageToBackend::UnzipModpack { id, content_id, modal_action } => {
                 let (summary, loader, minecraft_version, directories) = if let Some(instance) = self.instance_state.write().instances.get_mut(id) {

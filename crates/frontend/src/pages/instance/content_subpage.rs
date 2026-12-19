@@ -352,6 +352,37 @@ impl Render for InstanceContentSubpage {
                     this.item(mr).item(cf).item(file)
                 }))
             .when(matches!(self.content_type, ContentType::Mods), |this| {
+                let unknown_count = self
+                    .content
+                    .read(cx)
+                    .as_ref()
+                    .map(|items| items.iter().filter(|item| !item.content_source.is_known()).count())
+                    .unwrap_or(0);
+                let all_content_opt = self.content.read(cx).clone();
+                let instance_id_for_scan = self.instance;
+                let backend_for_scan = self.backend_handle.clone();
+                let this = this.when(unknown_count > 0, |this| {
+                    this.child(
+                        Button::new("scan_unknown_sources")
+                            .warning()
+                            .outline()
+                            .compact()
+                            .small()
+                            .icon(PandoraIcon::Link)
+                            .label(format!("Scan Unknown ({unknown_count})"))
+                            .on_click(move |_, window, cx| {
+                                if let Some(all_content) = &all_content_opt {
+                                    crate::modals::change_source::open_bulk(
+                                        instance_id_for_scan,
+                                        all_content.clone(),
+                                        backend_for_scan.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }),
+                    )
+                });
                 let current_profiles = self.mod_profiles.read(cx).clone();
                 let all_mods_enabled = self
                     .content

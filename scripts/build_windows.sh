@@ -10,11 +10,15 @@ version=${1#v}
 export PANDORA_RELEASE_VERSION=$version
 
 cargo build --release --frozen --target x86_64-pc-windows-msvc
-strip target/x86_64-pc-windows-msvc/release/pandora_launcher.exe
+if command -v strip >/dev/null 2>&1; then
+    strip target/x86_64-pc-windows-msvc/release/pandora_launcher.exe
+else
+    echo "Warning: 'strip' not found, skipping binary stripping"
+fi
 
 mkdir -p dist
 
-mv target/x86_64-pc-windows-msvc/release/pandora_launcher dist/PandoraLauncher-Windows-x86_64.exe
+mv -f target/x86_64-pc-windows-msvc/release/pandora_launcher.exe dist/PandoraLauncher-Windows-x86_64.exe
 
 cargo install cargo-packager
 env -u CARGO_PACKAGER_SIGN_PRIVATE_KEY cargo packager --config '{'\

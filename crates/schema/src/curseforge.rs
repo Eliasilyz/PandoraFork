@@ -56,6 +56,17 @@ pub struct CurseforgeChangelogRequest {
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CurseforgeGetModsRequest {
+    pub mod_ids: Vec<u32>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub struct CurseforgeGetModsResponse {
+    pub data: Arc<[CurseforgeProject]>,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CurseforgeFingerprintRequest {
     pub fingerprints: Vec<u32>,
 }
@@ -129,7 +140,9 @@ pub struct CurseforgeHit {
     pub logo: Option<CurseforgeModAsset>,
     pub authors: Arc<[CurseforgeModAuthor]>,
     pub categories: Arc<[CurseforgeCategory]>,
-    pub latest_files_indexes: Arc<[FileIndex]>
+    pub latest_files_indexes: Arc<[FileIndex]>,
+    #[serde(default)]
+    pub allow_mod_distribution: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -146,7 +159,7 @@ pub struct CurseforgeModAsset {
     pub thumbnail_url: Arc<str>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurseforgeModAuthor {
     pub id: u32,
@@ -185,7 +198,17 @@ pub struct CurseforgeProjectLinks {
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CurseforgeProject {
+    #[serde(default)]
+    pub id: u32,
     pub name: Arc<str>,
+    #[serde(default)]
+    pub slug: Option<Arc<str>>,
+    #[serde(default)]
+    pub logo: Option<CurseforgeModAsset>,
+    #[serde(default)]
+    pub authors: Option<Arc<[CurseforgeModAuthor]>>,
+    #[serde(default)]
+    pub allow_mod_distribution: Option<bool>,
     pub links: CurseforgeProjectLinks,
 }
 

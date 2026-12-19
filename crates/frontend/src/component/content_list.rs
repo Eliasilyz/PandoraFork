@@ -205,12 +205,22 @@ impl ContentListDelegate {
             ContentSource::CurseforgeProject { .. } => t::curseforge::name(),
             _ => t::common::unknown(),
         };
+        let open_change_source = {
+            let summary = summary.clone();
+            let backend_handle = self.backend_handle.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                crate::modals::change_source::open_single(id, &summary, backend_handle.clone(), window, cx);
+            }
+        };
+        let is_unknown_source = !summary.content_source.is_known();
         let update_button = match status {
             bridge::instance::ContentUpdateStatus::Unknown | bridge::instance::ContentUpdateStatus::ManualInstall => {
                 if summary.content_source == ContentSource::Manual {
                     Some(
                         Button::new(("update", element_id)).warning().icon(PandoraIcon::FileQuestionMark)
-                            .tooltip(t::instance::content::change_version::installed_manually())
+                            .tooltip("Unknown source — click to find and link source")
+                            .on_click(open_change_source.clone())
                     )
                 } else {
                     Some(
@@ -371,13 +381,34 @@ impl ContentListDelegate {
             .line_height(rems(1.2))
             .child(desc1.pl_2())
             .when_some(desc2, |div, desc2| div.child(desc2))
+            .when(is_unknown_source, |this| {
+                this.child(
+                    div()
+                        .ml_2()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().warning.alpha(0.16))
+                        .text_xs()
+                        .text_color(cx.theme().warning)
+                        .whitespace_nowrap()
+                        .child("Unknown source"),
+                )
+            })
             .border_1()
             .when(selected, |content| content.border_color(cx.theme().selection).bg(cx.theme().selection.alpha(0.2)));
+
+        let change_source_button = Button::new(("source", element_id))
+            .outline()
+            .icon(PandoraIcon::Link)
+            .tooltip("Change Source")
+            .on_click(open_change_source);
 
         let mut right_buttons = Vec::new();
         if let Some(unzip_button) = unzip_button {
             right_buttons.push(unzip_button.into_any_element());
         }
+        right_buttons.push(change_source_button.into_any_element());
         if let Some(update_button) = update_button {
             right_buttons.push(update_button.into_any_element());
         }

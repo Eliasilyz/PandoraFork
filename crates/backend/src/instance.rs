@@ -13,7 +13,7 @@ use command::PandoraProcess;
 use enum_map::EnumMap;
 use futures::FutureExt;
 use rustc_hash::FxHashSet;
-use schema::{auxiliary::{AuxDisabledChildren, AuxiliaryContentMeta}, instance::InstanceConfiguration, loader::Loader, mod_profiles::ModProfiles, unique_bytes::UniqueBytes};
+use schema::{auxiliary::{AuxDisabledChildren, AuxiliaryContentMeta}, content::InstanceModSources, instance::InstanceConfiguration, loader::Loader, mod_profiles::ModProfiles, unique_bytes::UniqueBytes};
 use serde::{Deserialize, Serialize};
 use strum::IntoEnumIterator;
 use thiserror::Error;
@@ -34,6 +34,7 @@ pub struct Instance {
     pub configuration: Persistent<InstanceConfiguration>,
     pub stats: Persistent<InstanceStats>,
     pub mod_profiles: Persistent<ModProfiles>,
+    pub mod_sources: Persistent<InstanceModSources>,
     pub mod_profile_lock: Arc<tokio::sync::Mutex<()>>,
 
     pub launch_keepalive: Option<KeepAliveHandle>,
@@ -156,6 +157,7 @@ impl Instance {
         self.configuration = Persistent::load_or(path.join("info_v1.json").into(), self.configuration.get().clone());
         self.stats = Persistent::load_or(path.join("stats_v1.json").into(), self.stats.get().clone());
         self.mod_profiles = Persistent::load_or(path.join("mod_profiles_v1.json").into(), self.mod_profiles.get().clone());
+        self.mod_sources = Persistent::load_or(path.join("mod_sources_v1.json").into(), self.mod_sources.get().clone());
 
         let mut dot_minecraft_path = path.to_owned();
         dot_minecraft_path.push(".minecraft");
@@ -616,23 +618,25 @@ impl Instance {
                 let future = if let Some(last) = &state.summaries && !all_dirty {
                     if !dirty_paths.is_empty() {
                         let mod_metadata_manager = backend.mod_metadata_manager.clone();
+                        let mod_sources = this.mod_sources.get().clone();
                         let last = last.clone();
                         let config = this.configuration.get();
                         let for_loader = config.loader;
                         let for_version = config.minecraft_version;
                         tokio::task::spawn_blocking(move || {
-                            Self::load_content_dirty(&folder, content_folder, dirty_paths, mod_metadata_manager, last, for_loader, for_version)
+                            Self::load_content_dirty(&folder, content_folder, dirty_paths, mod_metadata_manager, mod_sources, last, for_loader, for_version)
                         })
                     } else {
                         return Some(last.clone());
                     }
                 } else {
                     let mod_metadata_manager = backend.mod_metadata_manager.clone();
+                    let mod_sources = this.mod_sources.get().clone();
                     let config = this.configuration.get();
                     let for_loader = config.loader;
                     let for_version = config.minecraft_version;
                     tokio::task::spawn_blocking(move || {
-                        Self::load_content_all(&folder, content_folder, mod_metadata_manager, for_loader, for_version)
+                        Self::load_content_all(&folder, content_folder, mod_metadata_manager, mod_sources, for_loader, for_version)
                     })
                 };
 
@@ -716,6 +720,7 @@ impl Instance {
         folder: &Path,
         content_folder: ContentFolder,
         mod_metadata_manager: Arc<ModMetadataManager>,
+        instance_mod_sources: InstanceModSources,
         for_loader: Loader,
         for_version: Ustr
     ) -> Vec<InstanceContentSummary> {
@@ -743,7 +748,7 @@ impl Instance {
                 continue;
             };
 
-            if let Some(summary) = create_instance_content_summary(folder, content_folder, relative_path, &mod_metadata_manager, for_loader, for_version) {
+            if let Some(summary) = create_instance_content_summary(folder, content_folder, relative_path, &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
                 summaries.push(summary);
             }
         }
@@ -761,6 +766,7 @@ impl Instance {
         content_folder: ContentFolder,
         dirty: FxHashSet<SafePath>,
         mod_metadata_manager: Arc<ModMetadataManager>,
+        instance_mod_sources: InstanceModSources,
         last: Arc<[InstanceContentSummary]>,
         for_loader: Loader,
         for_version: Ustr,
@@ -775,10 +781,10 @@ impl Instance {
         for path in dirty.iter() {
             let alternate_path = path.with_toggled_extension("disabled");
 
-            if let Some(summary) = create_instance_content_summary(folder, content_folder, path.clone(), &mod_metadata_manager, for_loader, for_version) {
+            if let Some(summary) = create_instance_content_summary(folder, content_folder, path.clone(), &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
                 summaries.push(summary);
             } else if !dirty.contains(&alternate_path) {
-                if let Some(summary) = create_instance_content_summary(folder, content_folder, alternate_path.clone(), &mod_metadata_manager, for_loader, for_version) {
+                if let Some(summary) = create_instance_content_summary(folder, content_folder, alternate_path.clone(), &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
                     summaries.push(summary);
                 }
             }
@@ -819,6 +825,7 @@ impl Instance {
         };
         let stats = Persistent::load(path.join("stats_v1.json").into());
         let mod_profiles = Persistent::load(path.join("mod_profiles_v1.json").into());
+        let mod_sources = Persistent::load(path.join("mod_sources_v1.json").into());
 
         let mut dot_minecraft_path = path.to_owned();
         dot_minecraft_path.push(".minecraft");
@@ -844,6 +851,7 @@ impl Instance {
             configuration: instance_info,
             stats,
             mod_profiles,
+            mod_sources,
             mod_profile_lock: Arc::new(tokio::sync::Mutex::new(())),
 
             launch_keepalive: None,
@@ -954,6 +962,7 @@ impl Instance {
         self.name = new.name;
         self.configuration = new.configuration;
         self.mod_profiles = new.mod_profiles;
+        self.mod_sources = new.mod_sources;
     }
 
     pub fn update_session(&mut self) {
@@ -1047,7 +1056,7 @@ fn unix_time_ms_now() -> Option<i64> {
     i64::try_from(duration.as_millis()).ok()
 }
 
-fn create_instance_content_summary(folder: &Path, folder_type: ContentFolder, relative_path: SafePath, mod_metadata_manager: &Arc<ModMetadataManager>, for_loader: Loader, for_version: Ustr) -> Option<InstanceContentSummary> {
+fn create_instance_content_summary(folder: &Path, folder_type: ContentFolder, relative_path: SafePath, mod_metadata_manager: &Arc<ModMetadataManager>, instance_mod_sources: &InstanceModSources, for_loader: Loader, for_version: Ustr) -> Option<InstanceContentSummary> {
     let path = relative_path.to_path(folder);
     if !path.is_file() {
         // Special case for loading a resourcepack folder
@@ -1104,7 +1113,8 @@ fn create_instance_content_summary(folder: &Path, folder_type: ContentFolder, re
     filename_without_disabled.hash(&mut hasher);
     let filename_hash = hasher.finish();
 
-    let content_source = mod_metadata_manager.read_content_sources().get(&summary.hash);
+    let global_source = mod_metadata_manager.read_content_sources().get(&summary.hash);
+    let content_source = instance_mod_sources.resolve(&summary.hash, &global_source);
 
     let lowercase_search_keys = summary.id.as_ref().map(lowercase_arc).into_iter()
         .chain(summary.name.as_ref().map(lowercase_arc).into_iter())

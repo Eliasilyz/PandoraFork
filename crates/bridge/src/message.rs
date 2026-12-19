@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     account::Account, game_output::GameOutputLogLevel, import::{ImportFromOtherLauncherJob, OtherLauncher}, install::ContentInstall, instance::{
         ContentFolder, InstanceContentID, InstanceContentSummary, InstanceID, InstancePlaytime, InstanceServerSummary, InstanceStatus, InstanceWorldSummary
-    }, manual_download::{ManualCurseforgeDownloadRequest}, meta::{MetadataRequest, MetadataResult}, modal_action::ModalAction, notify_signal::KeepAliveNotifySignalHandle,
+    }, manual_download::{ManualCurseforgeDownloadRequest}, meta::{MetadataRequest, MetadataResult}, modal_action::ModalAction, notify_signal::KeepAliveNotifySignalHandle, source_lookup::{BulkSourceScanResponse, ModSourceLookupResponse, ModSourceUpdate},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -236,6 +236,21 @@ pub enum MessageToBackend {
         instance: InstanceID,
         content_ids: Vec<InstanceContentID>,
         modal_action: ModalAction,
+    },
+    LookupModSource {
+        instance: InstanceID,
+        content_id: InstanceContentID,
+        custom_query: Option<Arc<str>>,
+        force_refresh: bool,
+        result: tokio::sync::oneshot::Sender<ModSourceLookupResponse>,
+    },
+    ScanUnknownModSources {
+        instance: InstanceID,
+        result: tokio::sync::oneshot::Sender<BulkSourceScanResponse>,
+    },
+    SetModSources {
+        instance: InstanceID,
+        updates: Vec<ModSourceUpdate>,
     },
     UnzipModpack {
         id: InstanceID,
