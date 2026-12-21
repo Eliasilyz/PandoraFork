@@ -1230,10 +1230,24 @@ impl BackendState {
                 let frontend = self.send.clone();
                 let serial = AtomicOptionSerial::default();
 
-                let file = match std::fs::File::open(path) {
-                    Ok(file) => file,
-                    Err(e) => {
-                        let error = format!("Unable to read file: {e}");
+                let opened = tokio::task::spawn_blocking(move || {
+                    let file = match std::fs::File::open(&path) {
+                        Ok(file) => file,
+                        Err(e) => return Err(format!("Unable to read file: {e}")),
+                    };
+
+                    let mut reader = std::io::BufReader::new(file);
+                    let buffer = match reader.fill_buf() {
+                        Ok(buf) => buf.to_vec(),
+                        Err(e) => return Err(format!("Unable to read file: {e}")),
+                    };
+                    let is_gzip = buffer.len() >= 2 && buffer[0] == 0x1F && buffer[1] == 0x8B;
+                    Ok((reader.into_inner(), buffer, is_gzip))
+                }).await;
+
+                let (file, initial_data, is_gzip) = match opened {
+                    Ok(Ok(data)) => data,
+                    Ok(Err(error)) => {
                         for line in error.split('\n') {
                             let replaced = log_reader::replace(line.trim_ascii_end());
                             if send.send(replaced.into()).await.is_err() {
@@ -1243,14 +1257,11 @@ impl BackendState {
                         frontend.send_with_serial(MessageToFrontend::Refresh, &serial);
                         return;
                     },
+                    Err(_) => return,
                 };
 
-                let mut reader = std::io::BufReader::new(file);
-                let Ok(buffer) = reader.fill_buf() else {
-                    return;
-                };
-                if buffer.len() >= 2 && buffer[0] == 0x1F && buffer[1] == 0x8B {
-                    let gz_decoder = flate2::bufread::GzDecoder::new(reader);
+                if is_gzip {
+                    let gz_decoder = flate2::bufread::GzDecoder::new(std::io::BufReader::new(file));
                     let mut buf_reader = std::io::BufReader::new(gz_decoder);
                     tokio::task::spawn_blocking(move || {
                         let mut line = String::new();
@@ -1283,8 +1294,6 @@ impl BackendState {
                     return;
                 }
 
-                let initial_data: Vec<u8> = buffer.into();
-                let file = reader.into_inner();
                 let mut reader = tokio::io::BufReader::new(tokio::fs::File::from_std(file));
 
                 tokio::task::spawn(async move {
@@ -1353,12 +1362,21 @@ impl BackendState {
                 });
             },
             MessageToBackend::GetLogFiles { instance: id, channel } => {
-                if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
-                    let logs = instance.dot_minecraft_path.join("logs");
+                let logs_dir = {
+                    let guard = self.instance_state.read();
+                    guard.instances.get(id).map(|instance| instance.dot_minecraft_path.join("logs"))
+                };
 
-                    if let Ok(read_dir) = std::fs::read_dir(logs) {
+                if let Some(logs) = logs_dir {
+                    tokio::task::spawn_blocking(move || {
+                        let start = std::time::Instant::now();
+                        let Ok(read_dir) = std::fs::read_dir(&logs) else {
+                            let _ = channel.send(LogFiles { paths: Vec::new(), total_gzipped_size: 0 });
+                            return;
+                        };
+
                         let mut paths_with_time = Vec::new();
-                        let mut total_gzipped_size = 0;
+                        let mut total_gzipped_size = 0u64;
 
                         for file in read_dir {
                             let Ok(entry) = file else {
@@ -1385,10 +1403,14 @@ impl BackendState {
                         }
 
                         paths_with_time.sort_by_key(|(_, t)| *t);
-                        let paths = paths_with_time.into_iter().map(|(p, _)| p).rev().collect();
+                        let paths: Vec<Arc<std::path::Path>> = paths_with_time.into_iter().map(|(p, _)| p).rev().collect();
+                        log::info!("Scanned {} log files in {:?} in {:?}", paths.len(), logs, start.elapsed());
 
-                        let _ = channel.send(LogFiles { paths, total_gzipped_size: total_gzipped_size.min(usize::MAX as u64) as usize });
-                    }
+                        let _ = channel.send(LogFiles {
+                            paths,
+                            total_gzipped_size: total_gzipped_size.min(usize::MAX as u64) as usize,
+                        });
+                    });
                 }
             },
             MessageToBackend::GetImportFromOtherLauncherJob { channel, launcher, path } => {

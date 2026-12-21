@@ -13,7 +13,7 @@ use image::{
     imageops::FilterType,
 };
 use intrusive_collections::{LinkedList, LinkedListLink, intrusive_adapter};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use schema::unique_bytes::UniqueBytes;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -35,11 +35,11 @@ pub enum ImageTransformation {
     }
 }
 
+type CacheKey = (UniqueBytes, ImageTransformation, bool);
+
 struct CacheEntry {
     link: LinkedListLink,
-    source: UniqueBytes,
-    transform: ImageTransformation,
-    animations_paused: bool,
+    key: CacheKey,
     expiring: AtomicInstant,
     value: Option<Arc<RenderImage>>,
 }
@@ -48,14 +48,16 @@ intrusive_adapter!(CacheEntryAdapter = Rc<CacheEntry>: CacheEntry { link: Linked
 
 #[derive(Default)]
 struct PngRenderCache {
-    map: FxHashMap<(UniqueBytes, ImageTransformation, bool), Rc<CacheEntry>>,
+    map: FxHashMap<CacheKey, Rc<CacheEntry>>,
+    in_flight: FxHashSet<CacheKey>,
     expiring: LinkedList<CacheEntryAdapter>,
     submitted_cleanup: bool,
 }
 
 impl gpui::Global for PngRenderCache {}
 
-const EXPIRY_SECONDS: u64 = 1;
+const EXPIRY_SECONDS: u64 = 60;
+const MAX_CACHED_IMAGES: usize = 256;
 
 pub fn render(image: UniqueBytes, cx: &mut App) -> gpui::Img {
     render_with_transform(image, ImageTransformation::None, cx)
@@ -63,38 +65,82 @@ pub fn render(image: UniqueBytes, cx: &mut App) -> gpui::Img {
 
 pub fn render_with_transform(image: UniqueBytes, transform: ImageTransformation, cx: &mut App) -> gpui::Img {
     let animations_paused = crate::background::icons_should_pause(cx);
-    let cache = cx.default_global::<PngRenderCache>();
+    let key: CacheKey = (image, transform, animations_paused);
 
-    let result = if let Some(result) = cache.get_or_create(image, transform, animations_paused) {
-        gpui::img(result)
-    } else {
-        gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("images/missing.png".into())))
+    let (result, should_decode, should_cleanup) = {
+        let cache = cx.default_global::<PngRenderCache>();
+        if let Some(entry) = cache.map.get(&key).cloned() {
+            entry.expiring.store(Instant::now() + Duration::from_secs(EXPIRY_SECONDS), Ordering::Relaxed);
+            unsafe {
+                cache.expiring.cursor_mut_from_ptr(Rc::as_ptr(&entry)).remove();
+            }
+            cache.expiring.push_back(entry.clone());
+
+            let img = if let Some(render_image) = entry.value.clone() {
+                gpui::img(render_image)
+            } else {
+                gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("images/missing.png".into())))
+            };
+            let cleanup = !cache.submitted_cleanup && cache.map.len() > MAX_CACHED_IMAGES;
+            if cleanup {
+                cache.submitted_cleanup = true;
+            }
+            (img, false, cleanup)
+        } else {
+            let start_decode = cache.in_flight.insert(key.clone());
+            let img = gpui::img(gpui::ImageSource::Resource(gpui::Resource::Embedded("images/default_mod.png".into())));
+            let cleanup = !cache.submitted_cleanup && cache.map.len() > MAX_CACHED_IMAGES;
+            if cleanup {
+                cache.submitted_cleanup = true;
+            }
+            (img, start_decode, cleanup)
+        }
     };
 
-    if !cache.submitted_cleanup {
-        cache.submitted_cleanup = true;
+    if should_decode {
+        let decode_key = key.clone();
+        cx.spawn(async move |cx| {
+            let decode_bytes = decode_key.0.clone();
+            let decode_transform = decode_key.1;
+            let decode_paused = decode_key.2;
+            let decoded = cx
+                .background_executor()
+                .spawn(async move {
+                    decode_render_image(&decode_bytes, decode_transform, decode_paused)
+                })
+                .await;
+
+            let _ = cx.update_global(|cache: &mut PngRenderCache, cx| {
+                cache.in_flight.remove(&decode_key);
+                let render_image = match decoded {
+                    Ok(frames) => Some(Arc::new(RenderImage::new(frames))),
+                    Err(error) => {
+                        log::warn!("Error loading instance icon image: {error}");
+                        None
+                    },
+                };
+
+                if !cache.map.contains_key(&decode_key) {
+                    let entry = Rc::new(CacheEntry {
+                        link: LinkedListLink::new(),
+                        key: decode_key.clone(),
+                        expiring: AtomicInstant::new(Instant::now() + Duration::from_secs(EXPIRY_SECONDS)),
+                        value: render_image,
+                    });
+                    cache.map.insert(decode_key, entry.clone());
+                    cache.expiring.push_back(entry);
+                }
+
+                evict_cache(cache, cx);
+                cx.refresh_windows();
+            });
+        }).detach();
+    }
+
+    if should_cleanup {
         cx.spawn(async |cx| {
             let _ = cx.update_global(|cache: &mut PngRenderCache, cx| {
-                let now = Instant::now();
-                let mut cursor = cache.expiring.front_mut();
-                while let Some(entry) = cursor.get() {
-                    if now > entry.expiring.load(Ordering::Relaxed) {
-                        let entry = cursor.remove().expect("present");
-                        cache.map.remove(&(
-                            entry.source.clone(),
-                            entry.transform,
-                            entry.animations_paused,
-                        )).expect("present");
-
-                        debug_assert_eq!(Rc::strong_count(&entry), 1);
-
-                        if let Some(image) = &entry.value {
-                            cx.drop_image(image.clone(), None);
-                        }
-                    } else {
-                        break;
-                    }
-                }
+                evict_cache(cache, cx);
                 cache.submitted_cleanup = false;
             });
         }).detach();
@@ -103,48 +149,29 @@ pub fn render_with_transform(image: UniqueBytes, transform: ImageTransformation,
     result
 }
 
-impl PngRenderCache {
-    fn get_or_create(
-        &mut self,
-        image: UniqueBytes,
-        transform: ImageTransformation,
-        animations_paused: bool,
-    ) -> Option<Arc<RenderImage>> {
-        let key = (image, transform, animations_paused);
-
-        if let Some(result) = self.map.get(&key) {
-            // Update expiry
-            result.expiring.store(Instant::now() + Duration::from_secs(EXPIRY_SECONDS), Ordering::Relaxed);
-            unsafe {
-                self.expiring.cursor_mut_from_ptr(Rc::as_ptr(result)).remove();
-            }
-            self.expiring.push_back(result.clone());
-
-            return result.value.clone();
-        }
-
-        let result = decode_render_image(&key.0, key.1, key.2);
-
-        let render_image = match result {
-            Ok(frames) => Some(Arc::new(RenderImage::new(frames))),
-            Err(error) => {
-                log::warn!("Error loading instance icon image: {error}");
-                None
-            },
+fn evict_cache(cache: &mut PngRenderCache, cx: &mut App) {
+    let now = Instant::now();
+    while cache.map.len() > MAX_CACHED_IMAGES {
+        let Some(entry) = cache.expiring.pop_front() else {
+            break;
         };
+        cache.map.remove(&entry.key);
+        if let Some(image) = &entry.value {
+            cx.drop_image(image.clone(), None);
+        }
+    }
 
-        let entry = Rc::new(CacheEntry {
-            link: LinkedListLink::new(),
-            source: key.0.clone(),
-            transform: key.1,
-            animations_paused: key.2,
-            expiring: AtomicInstant::new(Instant::now() + Duration::from_secs(EXPIRY_SECONDS)),
-            value: render_image.clone(),
-        });
-        self.map.insert(key, entry.clone());
-        self.expiring.push_back(entry);
-
-        render_image
+    let mut cursor = cache.expiring.front_mut();
+    while let Some(entry) = cursor.get() {
+        if now > entry.expiring.load(Ordering::Relaxed) {
+            let entry = cursor.remove().expect("present");
+            cache.map.remove(&entry.key);
+            if let Some(image) = &entry.value {
+                cx.drop_image(image.clone(), None);
+            }
+        } else {
+            break;
+        }
     }
 }
 

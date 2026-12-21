@@ -1,6 +1,8 @@
 use std::{
-    ffi::OsStr, hash::Hash, io::{BufRead, Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}
+    ffi::OsStr, hash::Hash, io::{BufRead, Cursor, Read, Write}, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::SystemTime
 };
+
+use base64::Engine as _;
 
 use bridge::{instance::{ContentSummary, ContentType, ContentUpdateStatus, ModpackFile, ModpackFilePath, ModpackFileSource, UNKNOWN_CONTENT_SUMMARY}, safe_path::SafePath};
 use image::{DynamicImage, GenericImageView, imageops::FilterType};
@@ -117,10 +119,141 @@ pub struct ContentUpdateKey {
     pub version: Ustr,
 }
 
+const FILE_HASH_CACHE_FILE: &str = "file_hash_cache_v1.json";
+const SUMMARY_CACHE_FILE: &str = "summary_cache_v1.json";
+const MAX_CACHED_ICON_BYTES: usize = 64 * 1024;
+const CACHE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FileHashCacheEntry {
+    size: u64,
+    modified_unix_ns: u128,
+    sha1: [u8; 20],
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedFileHashCache {
+    version: u32,
+    entries: FxHashMap<String, FileHashCacheEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum PersistedContentKind {
+    Fabric,
+    LegacyForge,
+    Forge,
+    NeoForge,
+    JavaModule,
+    ShaderPack,
+}
+
+impl PersistedContentKind {
+    fn from_content_type(extra: &ContentType) -> Option<Self> {
+        match extra {
+            ContentType::Fabric => Some(Self::Fabric),
+            ContentType::LegacyForge => Some(Self::LegacyForge),
+            ContentType::Forge => Some(Self::Forge),
+            ContentType::NeoForge => Some(Self::NeoForge),
+            ContentType::JavaModule => Some(Self::JavaModule),
+            ContentType::ShaderPack => Some(Self::ShaderPack),
+            _ => None,
+        }
+    }
+
+    fn to_content_type(self) -> ContentType {
+        match self {
+            Self::Fabric => ContentType::Fabric,
+            Self::LegacyForge => ContentType::LegacyForge,
+            Self::Forge => ContentType::Forge,
+            Self::NeoForge => ContentType::NeoForge,
+            Self::JavaModule => ContentType::JavaModule,
+            Self::ShaderPack => ContentType::ShaderPack,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedContentSummary {
+    id: Option<String>,
+    filesize: Option<u64>,
+    name: Option<String>,
+    version_str: String,
+    authors: String,
+    icon_base64: Option<String>,
+    kind: PersistedContentKind,
+}
+
+impl PersistedContentSummary {
+    fn from_summary(summary: &ContentSummary) -> Option<Self> {
+        let kind = PersistedContentKind::from_content_type(&summary.extra)?;
+        let icon_base64 = summary.png_icon.as_ref().and_then(|bytes| {
+            if bytes.len() <= MAX_CACHED_ICON_BYTES {
+                Some(base64::engine::general_purpose::STANDARD.encode(&**bytes))
+            } else {
+                None
+            }
+        });
+        Some(Self {
+            id: summary.id.as_deref().map(str::to_owned),
+            filesize: summary.filesize,
+            name: summary.name.as_deref().map(str::to_owned),
+            version_str: summary.version_str.to_string(),
+            authors: summary.authors.to_string(),
+            icon_base64,
+            kind,
+        })
+    }
+
+    fn into_summary(self, hash: [u8; 20]) -> Arc<ContentSummary> {
+        let png_icon = self
+            .icon_base64
+            .as_deref()
+            .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+            .map(UniqueBytes::from);
+        Arc::new(ContentSummary {
+            id: self.id.map(Arc::from),
+            hash,
+            filesize: self.filesize,
+            name: self.name.map(Arc::from),
+            version_str: Arc::from(self.version_str),
+            rich_description: None,
+            authors: Arc::from(self.authors),
+            png_icon,
+            extra: self.kind.to_content_type(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct PersistedSummaryCache {
+    version: u32,
+    entries: FxHashMap<String, PersistedContentSummary>,
+}
+
+fn file_cache_key(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn metadata_stamp(metadata: &std::fs::Metadata) -> Option<(u64, u128)> {
+    let size = metadata.len();
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some((size, modified))
+}
+
 pub struct ModMetadataManager {
     content_library_dir: Arc<Path>,
     sources_dir: PathBuf,
     cached_curseforge_info_dat: PathBuf,
+    file_hash_cache_path: PathBuf,
+    summary_cache_path: PathBuf,
+    file_hash_cache: RwLock<FxHashMap<String, FileHashCacheEntry>>,
+    persisted_summaries: RwLock<FxHashMap<[u8; 20], PersistedContentSummary>>,
+    metadata_cache_dirty: AtomicBool,
     by_hash: RwLock<FxHashMap<[u8; 20], Arc<ContentSummary>>>,
     content_sources: RwLock<ContentSources>,
     parents_by_missing_child: RwLock<FxHashMap<[u8; 20], FxHashSet<[u8; 20]>>>,
@@ -135,6 +268,29 @@ impl ModMetadataManager {
         let legacy_sources_json = content_meta_dir.join("sources.json");
         let sources_dir = content_meta_dir.join("sources");
         let cached_curseforge_info_dat = content_meta_dir.join("cached_curseforge_info.dat");
+        let file_hash_cache_path = content_meta_dir.join(FILE_HASH_CACHE_FILE);
+        let summary_cache_path = content_meta_dir.join(SUMMARY_CACHE_FILE);
+
+        let file_hash_cache = std::fs::read(&file_hash_cache_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<PersistedFileHashCache>(&bytes).ok())
+            .filter(|cache| cache.version == CACHE_SCHEMA_VERSION)
+            .map(|cache| cache.entries)
+            .unwrap_or_default();
+
+        let mut persisted_summaries = FxHashMap::default();
+        if let Some(cache) = std::fs::read(&summary_cache_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<PersistedSummaryCache>(&bytes).ok())
+            .filter(|cache| cache.version == CACHE_SCHEMA_VERSION)
+        {
+            for (hex_hash, summary) in cache.entries {
+                let mut hash = [0u8; 20];
+                if hex::decode_to_slice(hex_hash.as_bytes(), &mut hash).is_ok() {
+                    persisted_summaries.insert(hash, summary);
+                }
+            }
+        }
 
         let content_sources = if sources_dir.is_dir() {
             ContentSources::load_all(&sources_dir).unwrap_or_default()
@@ -200,6 +356,11 @@ impl ModMetadataManager {
             content_library_dir,
             sources_dir,
             cached_curseforge_info_dat,
+            file_hash_cache_path,
+            summary_cache_path,
+            file_hash_cache: RwLock::new(file_hash_cache),
+            persisted_summaries: RwLock::new(persisted_summaries),
+            metadata_cache_dirty: AtomicBool::new(false),
             by_hash: Default::default(),
             content_sources: RwLock::new(content_sources),
             parents_by_missing_child: Default::default(),
@@ -215,6 +376,32 @@ impl ModMetadataManager {
     }
 
     pub fn write_changes(&self) {
+        if self.metadata_cache_dirty.swap(false, Ordering::AcqRel) {
+            let file_cache = PersistedFileHashCache {
+                version: CACHE_SCHEMA_VERSION,
+                entries: self.file_hash_cache.read().clone(),
+            };
+            if let Ok(bytes) = serde_json::to_vec(&file_cache) {
+                if let Err(err) = crate::fs::write_safe(&self.file_hash_cache_path, &bytes) {
+                    log::warn!("Failed to write file hash cache: {err}");
+                }
+            }
+
+            let mut summary_entries = FxHashMap::default();
+            for (hash, summary) in self.persisted_summaries.read().iter() {
+                summary_entries.insert(hex::encode(hash), summary.clone());
+            }
+            let summary_cache = PersistedSummaryCache {
+                version: CACHE_SCHEMA_VERSION,
+                entries: summary_entries,
+            };
+            if let Ok(bytes) = serde_json::to_vec(&summary_cache) {
+                if let Err(err) = crate::fs::write_safe(&self.summary_cache_path, &bytes) {
+                    log::warn!("Failed to write parsed summary cache: {err}");
+                }
+            }
+        }
+
         if self.curseforge_info_dirty.swap(false, Ordering::AcqRel) {
             let mut data = Vec::new();
             for (file_id, info) in self.cached_curseforge_info.read().iter() {
@@ -264,11 +451,74 @@ impl ModMetadataManager {
     }
 
     pub fn get_path(self: &Arc<Self>, path: &Path) -> Arc<ContentSummary> {
+        let metadata = std::fs::metadata(path).ok();
+        self.get_path_cached(path, metadata)
+    }
+
+    /// Returns cached metadata keyed by `(path, size, modified_unix_ns)` without opening
+    /// or re-hashing unchanged files. Automatically invalidates on size or mtime change.
+    pub fn get_path_cached(
+        self: &Arc<Self>,
+        path: &Path,
+        metadata: Option<std::fs::Metadata>,
+    ) -> Arc<ContentSummary> {
+        let key = file_cache_key(path);
+        let stamp = metadata.as_ref().and_then(metadata_stamp);
+
+        if let Some((size, modified_unix_ns)) = stamp {
+            let cached_sha1 = self.file_hash_cache.read().get(&key).and_then(|entry| {
+                if entry.size == size && entry.modified_unix_ns == modified_unix_ns {
+                    Some(entry.sha1)
+                } else {
+                    None
+                }
+            });
+
+            if let Some(sha1) = cached_sha1 {
+                if let Some(summary) = self.get_in_memory_or_persisted(sha1) {
+                    return summary;
+                }
+                // Hash is valid and unchanged, so skip re-hashing when parsing non-persisted entries (e.g. modpacks).
+                if let Ok(mut file) = std::fs::File::open(path) {
+                    let filesize = metadata.as_ref().map(std::fs::Metadata::len);
+                    let summary = self.load_mod_summary(sha1, filesize, &mut file, path.extension(), true);
+                    self.put(sha1, summary.clone());
+                    return summary;
+                }
+                return UNKNOWN_CONTENT_SUMMARY.clone();
+            }
+        }
+
         let Ok(mut file) = std::fs::File::open(path) else {
             return UNKNOWN_CONTENT_SUMMARY.clone();
         };
-        let metadata = file.metadata().ok();
-        self.get_file(&mut file, metadata, path.extension())
+        let actual_meta = metadata.or_else(|| file.metadata().ok());
+        let actual_stamp = actual_meta.as_ref().and_then(metadata_stamp);
+        let summary = self.get_file(&mut file, actual_meta, path.extension());
+
+        if let Some((size, modified_unix_ns)) = actual_stamp && !ContentSummary::is_unknown(&summary) {
+            self.file_hash_cache.write().insert(
+                key,
+                FileHashCacheEntry {
+                    size,
+                    modified_unix_ns,
+                    sha1: summary.hash,
+                },
+            );
+            self.metadata_cache_dirty.store(true, Ordering::Release);
+        }
+
+        summary
+    }
+
+    fn get_in_memory_or_persisted(self: &Arc<Self>, hash: [u8; 20]) -> Option<Arc<ContentSummary>> {
+        if let Some(summary) = self.by_hash.read().get(&hash) {
+            return Some(summary.clone());
+        }
+        let persisted = self.persisted_summaries.read().get(&hash).cloned()?;
+        let summary = persisted.into_summary(hash);
+        self.by_hash.write().insert(hash, summary.clone());
+        Some(summary)
     }
 
     pub fn get_file(self: &Arc<Self>, file: &mut std::fs::File, metadata: Option<std::fs::Metadata>, extension: Option<&OsStr>) -> Arc<ContentSummary> {
@@ -276,8 +526,8 @@ impl ModMetadataManager {
         let _ = std::io::copy(file, &mut hasher).ok().unwrap();
         let actual_hash: [u8; 20] = hasher.finalize().into();
 
-        if let Some(summary) = self.by_hash.read().get(&actual_hash) {
-            return summary.clone();
+        if let Some(summary) = self.get_in_memory_or_persisted(actual_hash) {
+            return summary;
         }
 
         let filesize = metadata.as_ref().map(std::fs::Metadata::len);
@@ -311,6 +561,14 @@ impl ModMetadataManager {
     }
 
     fn put(self: &Arc<Self>, hash: [u8; 20], summary: Arc<ContentSummary>) {
+        if let Some(persisted) = PersistedContentSummary::from_summary(&summary) {
+            let mut cache = self.persisted_summaries.write();
+            if !cache.contains_key(&hash) {
+                cache.insert(hash, persisted);
+                self.metadata_cache_dirty.store(true, Ordering::Release);
+            }
+        }
+
         self.by_hash.write().insert(hash, summary.clone());
 
         if let Some(parents) = self.parents_by_missing_child.write().remove(&hash) {
@@ -1360,4 +1618,176 @@ impl<'de> DeserializeAs<'de, [u8; 20]> for DeserializeAsHex {
 pub enum LegacyContentSource {
     Manual,
     Modrinth,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "pandora_mod_meta_test_{}_{}_{}",
+            name,
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_fabric_jar(path: &Path, mod_id: &str, name: &str, version: &str, padding_bytes: usize) {
+        let file = std::fs::File::create(path).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+
+        let manifest = serde_json::json!({
+            "schemaVersion": 1,
+            "id": mod_id,
+            "version": version,
+            "name": name,
+            "authors": ["TestAuthor"]
+        });
+        writer.start_file("fabric.mod.json", opts).unwrap();
+        writer
+            .write_all(serde_json::to_string(&manifest).unwrap().as_bytes())
+            .unwrap();
+
+        if padding_bytes > 0 {
+            writer.start_file("assets/data.bin", opts).unwrap();
+            let payload = vec![0xABu8; padding_bytes];
+            writer.write_all(&payload).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+
+    #[test]
+    fn metadata_cache_persists_across_reload_and_invalidates_on_change() {
+        let root = temp_dir("invalidation");
+        let meta_dir = root.join("meta");
+        let lib_dir = root.join("lib");
+        let mods_dir = root.join("mods");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+
+        let jar_path = mods_dir.join("example.jar");
+        write_fabric_jar(&jar_path, "example_mod", "Example Mod", "1.0.0", 2048);
+
+        // Cold load parses the jar and persists cache entries.
+        let manager1 = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let s1 = manager1.get_path(&jar_path);
+        assert_eq!(s1.id.as_deref(), Some("example_mod"));
+        assert_eq!(s1.name.as_deref(), Some("Example Mod"));
+        assert_eq!(&*s1.version_str, "v1.0.0");
+        manager1.write_changes();
+
+        // Warm load on a brand-new manager hits the on-disk cache without re-reading the jar.
+        let manager2 = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let s2 = manager2.get_path(&jar_path);
+        assert_eq!(s2.id.as_deref(), Some("example_mod"));
+        assert_eq!(s2.name.as_deref(), Some("Example Mod"));
+        assert_eq!(&*s2.version_str, "v1.0.0");
+        assert_eq!(s2.hash, s1.hash);
+
+        // Invalidate by changing file size & content (different padding).
+        std::thread::sleep(Duration::from_millis(20));
+        write_fabric_jar(&jar_path, "example_mod", "Example Mod Updated", "2.0.0", 4096);
+        let s3 = manager2.get_path(&jar_path);
+        assert_eq!(s3.name.as_deref(), Some("Example Mod Updated"));
+        assert_eq!(&*s3.version_str, "v2.0.0");
+        assert_ne!(s3.hash, s1.hash);
+        manager2.write_changes();
+
+        // Reload again and confirm updated metadata persisted.
+        let manager3 = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let s4 = manager3.get_path(&jar_path);
+        assert_eq!(s4.name.as_deref(), Some("Example Mod Updated"));
+        assert_eq!(&*s4.version_str, "v2.0.0");
+        assert_eq!(s4.hash, s3.hash);
+
+        // Corrupted cache files must recover cleanly without panicking.
+        std::fs::write(meta_dir.join(FILE_HASH_CACHE_FILE), b"{not valid json").unwrap();
+        std::fs::write(meta_dir.join(SUMMARY_CACHE_FILE), b"{also broken").unwrap();
+        let manager4 = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let s5 = manager4.get_path(&jar_path);
+        assert_eq!(s5.name.as_deref(), Some("Example Mod Updated"));
+        assert_eq!(&*s5.version_str, "v2.0.0");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn metadata_cache_invalidates_when_modified_time_changes() {
+        let root = temp_dir("mtime");
+        let meta_dir = root.join("meta");
+        let lib_dir = root.join("lib");
+        let mods_dir = root.join("mods");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+
+        let jar_path = mods_dir.join("same_size.jar");
+        write_fabric_jar(&jar_path, "same_size", "Name A", "1.0.0", 0);
+
+        let manager = Arc::new(ModMetadataManager::load(meta_dir.into(), lib_dir.into()));
+        let s1 = manager.get_path(&jar_path);
+        assert_eq!(s1.name.as_deref(), Some("Name A"));
+
+        // Overwrite with exact same length ("Name A" -> "Name B") after advancing mtime.
+        std::thread::sleep(Duration::from_millis(25));
+        write_fabric_jar(&jar_path, "same_size", "Name B", "1.0.0", 0);
+        let s2 = manager.get_path(&jar_path);
+        assert_eq!(s2.name.as_deref(), Some("Name B"));
+        assert_ne!(s2.hash, s1.hash);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bench_mod_metadata_scan_cold_vs_warm() {
+        let root = temp_dir("bench");
+        let meta_dir = root.join("meta");
+        let lib_dir = root.join("lib");
+        let mods_dir = root.join("mods");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+        std::fs::create_dir_all(&mods_dir).unwrap();
+
+        let count = 60usize;
+        let mut jar_paths = Vec::with_capacity(count);
+        for i in 0..count {
+            let p = mods_dir.join(format!("mod_{i:03}.jar"));
+            write_fabric_jar(&p, &format!("mod_{i:03}"), &format!("Mod {i}"), "1.0.0", 64 * 1024);
+            jar_paths.push(p);
+        }
+
+        // Cold scan (no persistent cache yet)
+        let manager_cold = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let cold_start = Instant::now();
+        for p in &jar_paths {
+            let s = manager_cold.get_path(p);
+            assert!(s.id.is_some());
+        }
+        let cold_elapsed = cold_start.elapsed();
+        manager_cold.write_changes();
+
+        // Warm scan (fresh manager loaded from persisted cache on disk)
+        let manager_warm = Arc::new(ModMetadataManager::load(meta_dir.clone().into(), lib_dir.clone().into()));
+        let warm_start = Instant::now();
+        for p in &jar_paths {
+            let s = manager_warm.get_path(p);
+            assert!(s.id.is_some());
+        }
+        let warm_elapsed = warm_start.elapsed();
+
+        println!(
+            "BENCH mod_metadata ({count} x 64KB jars): cold={:?}, warm_persisted={:?}, speedup={:.1}x",
+            cold_elapsed,
+            warm_elapsed,
+            cold_elapsed.as_secs_f64() / warm_elapsed.as_secs_f64().max(1e-9)
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -176,7 +176,13 @@ impl ExportInstanceModalState {
         }
     }
 
-    pub fn render(&mut self, dialog: gpui_component::dialog::Dialog, _window: &mut Window, cx: &mut Context<Self>) -> gpui_component::dialog::Dialog {
+    pub fn render(&mut self, dialog: gpui_component::dialog::Dialog, window: &mut Window, cx: &mut Context<Self>) -> gpui_component::dialog::Dialog {
+        let viewport = window.viewport_size();
+        let margin_top = (viewport.height * 0.06).max(px(16.0)).min(px(48.0));
+        let max_dialog_height = (viewport.height - margin_top - px(16.0)).max(px(220.0));
+        let max_content_height = (max_dialog_height - px(140.0)).max(px(100.0));
+        let dialog_width = (viewport.width - px(32.0)).max(px(280.0)).min(px(480.0));
+
         let format_group = Select::new(&self.format_select_state);
 
         let common_options = v_flex()
@@ -234,6 +240,7 @@ impl ExportInstanceModalState {
             .child(labelled(t::instance::export::version(), Input::new(&self.version_input)))
             .child(labelled(t::instance::export::author(), Input::new(&self.curseforge_author_input)))
             .child(h_flex()
+                .flex_wrap()
                 .gap_2()
                 .child(Checkbox::new("curseforge_ram")
                     .checked(self.curseforge_recommended_ram_enabled)
@@ -249,7 +256,11 @@ impl ExportInstanceModalState {
             );
 
         let content = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_h(max_content_height)
             .gap_3()
+            .pb_1()
             .child(labelled(t::instance::export::format::label(), format_group))
             .child(labelled(t::instance::export::options(), common_options))
             .when(self.format == ExportFormat::Modrinth, |this| {
@@ -260,6 +271,9 @@ impl ExportInstanceModalState {
             });
 
         dialog
+            .width(dialog_width)
+            .margin_top(margin_top)
+            .max_h(max_dialog_height)
             .title(t::instance::export::title())
             .child(content)
             .footer(

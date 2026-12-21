@@ -11,6 +11,7 @@ use bridge::{
 use command::PandoraProcess;
 use enum_map::EnumMap;
 use futures::FutureExt;
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use schema::{auxiliary::{AuxDisabledChildren, AuxiliaryContentMeta}, content::InstanceModSources, instance::InstanceConfiguration, loader::Loader, mod_profiles::ModProfiles, unique_bytes::UniqueBytes};
 use serde::{Deserialize, Serialize};
@@ -376,6 +377,7 @@ impl Instance {
     }
 
     fn load_worlds_all(saves_path: &Path) -> Arc<[InstanceWorldSummary]> {
+        let start = Instant::now();
         log::info!("Loading all worlds in {:?}", saves_path);
 
         let Ok(directory) = std::fs::read_dir(&saves_path) else {
@@ -413,6 +415,7 @@ impl Instance {
         }
 
         summaries.sort_by_key(|s| -s.last_played);
+        log::info!("Loaded {} worlds from {:?} in {:?}", summaries.len(), saves_path, start.elapsed());
 
         summaries.into()
     }
@@ -856,19 +859,21 @@ impl Instance {
     }
 
     fn load_servers_all(server_dat_path: &Path, backend: &Arc<BackendState>, version: Ustr, instance: InstanceID) -> Arc<[InstanceServerSummary]> {
+        let start = Instant::now();
         log::info!("Loading servers from {:?}", server_dat_path);
 
         if !server_dat_path.is_file() {
             return Arc::from([]);
         }
 
-        let result = match load_servers_summary(&server_dat_path, backend, version, instance) {
+        let result: Arc<[InstanceServerSummary]> = match load_servers_summary(&server_dat_path, backend, version, instance) {
             Ok(summaries) => summaries.into(),
             Err(err) => {
                 log::error!("Error loading servers: {:?}", err);
                 Arc::from([])
             },
         };
+        log::info!("Loaded {} servers from {:?} in {:?}", result.len(), server_dat_path, start.elapsed());
 
         result
     }
@@ -1028,39 +1033,53 @@ impl Instance {
         for_loader: Loader,
         for_version: Ustr
     ) -> Vec<InstanceContentSummary> {
+        let start = Instant::now();
         log::info!("Loading all content from {:?}", folder);
 
         let Ok(directory) = std::fs::read_dir(folder) else {
             return Vec::new();
         };
 
-        let mut summaries = Vec::with_capacity(32);
+        let relative_paths: Vec<SafePath> = directory
+            .filter_map(|entry| {
+                let Ok(entry) = entry else {
+                    log::error!("Error reading file in content folder: {:?}", entry.unwrap_err());
+                    return None;
+                };
+                let file_name = entry.file_name();
+                let file_name = file_name.to_str()?;
+                SafePath::new(file_name)
+            })
+            .collect();
 
-        // todo: multithread?
-
-        for entry in directory {
-            let Ok(entry) = entry else {
-                log::error!("Error reading file in content folder: {:?}", entry.unwrap_err());
-                continue;
-            };
-
-            let file_name = entry.file_name();
-            let Some(file_name) = file_name.to_str() else {
-                continue;
-            };
-            let Some(relative_path) = SafePath::new(file_name) else {
-                continue;
-            };
-
-            if let Some(summary) = create_instance_content_summary(folder, content_folder, relative_path, &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
-                summaries.push(summary);
-            }
-        }
+        let mut summaries: Vec<InstanceContentSummary> = relative_paths
+            .into_par_iter()
+            .filter_map(|relative_path| {
+                create_instance_content_summary(
+                    folder,
+                    content_folder,
+                    relative_path,
+                    &mod_metadata_manager,
+                    &instance_mod_sources,
+                    for_loader,
+                    for_version,
+                )
+            })
+            .collect();
 
         summaries.sort_by(|a, b| {
             a.content_summary.id.cmp(&b.content_summary.id)
                 .then_with(|| lexical_sort::natural_lexical_cmp(&a.filename, &b.filename))
         });
+
+        mod_metadata_manager.write_changes();
+        log::info!(
+            "Loaded {} {:?} items from {:?} in {:?}",
+            summaries.len(),
+            content_folder,
+            folder,
+            start.elapsed()
+        );
 
         summaries
     }
@@ -1075,26 +1094,29 @@ impl Instance {
         for_loader: Loader,
         for_version: Ustr,
     ) -> Vec<InstanceContentSummary> {
+        let start = Instant::now();
         log::debug!("Loading changed content");
         log::trace!("Changed content: {:?}", dirty);
 
-        let mut summaries = Vec::with_capacity(last.len() + 8);
-
-        let mut alternative_dirty = HashSet::new();
-
-        for path in dirty.iter() {
-            let alternate_path = path.with_toggled_extension("disabled");
-
-            if let Some(summary) = create_instance_content_summary(folder, content_folder, path.clone(), &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
-                summaries.push(summary);
-            } else if !dirty.contains(&alternate_path) {
-                if let Some(summary) = create_instance_content_summary(folder, content_folder, alternate_path.clone(), &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
-                    summaries.push(summary);
-                }
-            }
-
-            alternative_dirty.insert(alternate_path);
+        let mut alternative_dirty = HashSet::with_capacity(dirty.len());
+        let dirty_vec: Vec<SafePath> = dirty.iter().cloned().collect();
+        for path in &dirty_vec {
+            alternative_dirty.insert(path.with_toggled_extension("disabled"));
         }
+
+        let mut summaries: Vec<InstanceContentSummary> = dirty_vec
+            .into_par_iter()
+            .filter_map(|path| {
+                let alternate_path = path.with_toggled_extension("disabled");
+                if let Some(summary) = create_instance_content_summary(folder, content_folder, path, &mod_metadata_manager, &instance_mod_sources, for_loader, for_version) {
+                    return Some(summary);
+                }
+                if !dirty.contains(&alternate_path) {
+                    return create_instance_content_summary(folder, content_folder, alternate_path, &mod_metadata_manager, &instance_mod_sources, for_loader, for_version);
+                }
+                None
+            })
+            .collect();
 
         for old_summary in &*last {
             if !dirty.contains(&old_summary.relative_path) && !alternative_dirty.contains(&old_summary.relative_path) {
@@ -1108,6 +1130,16 @@ impl Instance {
             a.content_summary.id.cmp(&b.content_summary.id)
                 .then_with(|| lexical_sort::natural_lexical_cmp(&a.filename, &b.filename))
         });
+
+        mod_metadata_manager.write_changes();
+        log::info!(
+            "Refreshed {} {:?} items ({} dirty) in {:?} in {:?}",
+            summaries.len(),
+            content_folder,
+            dirty.len(),
+            folder,
+            start.elapsed()
+        );
 
         summaries
     }
@@ -1385,12 +1417,11 @@ fn create_instance_content_summary(folder: &Path, folder_type: ContentFolder, re
         log::trace!("Skipping content file {}, unknown extension", filename);
         return None;
     };
-    let Ok(mut file) = std::fs::File::open(&path) else {
-        return None;
+    let metadata = match std::fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(_) => return None,
     };
-
-    let metadata = file.metadata().ok();
-    let modified_unix_ms = if let Some(metadata) = &metadata {
+    let modified_unix_ms = {
         let mut time = SystemTime::UNIX_EPOCH;
         if let Ok(created) = metadata.created() {
             time = time.max(created);
@@ -1399,11 +1430,9 @@ fn create_instance_content_summary(folder: &Path, folder_type: ContentFolder, re
             time = time.max(modified);
         }
         time.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis().min(u64::MAX as u128) as u64
-    } else {
-        0
     };
 
-    let summary = mod_metadata_manager.get_file(&mut file, metadata, path.extension());
+    let summary = mod_metadata_manager.get_path_cached(&path, Some(metadata));
 
     let filename_without_disabled = if !enabled {
         &filename[..filename.len()-".disabled".len()]

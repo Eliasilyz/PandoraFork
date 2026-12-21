@@ -15,7 +15,10 @@ use crate::icon::PandoraIcon;
 pub fn open_select_icon(selected: Box<dyn FnOnce(EmbeddedOrRaw, &mut App)>, window: &mut Window, cx: &mut App) {
     let select_file_task = Arc::new(RwLock::new(Task::ready(())));
     let selected = Arc::new(RwLock::new(Some(selected)));
-    crate::modals::open_dialog(window, cx, move |dialog, _, _| {
+    crate::modals::open_dialog(window, cx, move |dialog, window, _| {
+        let viewport = window.viewport_size();
+        let max_grid_height = (viewport.height * 0.55).max(px(140.0)).min(px(512.0));
+
         let icons = ICONS.iter().enumerate().map(|(index, icon)| {
             let icon = *icon;
             Button::new(index)
@@ -33,10 +36,17 @@ pub fn open_select_icon(selected: Box<dyn FnOnce(EmbeddedOrRaw, &mut App)>, wind
                 })
         });
 
-        let grid = div().grid().grid_cols(6).w_full().max_h_128().gap_2().children(icons);
+        let grid = div()
+            .grid()
+            .grid_cols(6)
+            .w_full()
+            .max_h(max_grid_height)
+            .gap_2()
+            .children(icons);
 
         let content = v_flex()
-            .size_full()
+            .w_full()
+            .min_w_0()
             .gap_2()
             .child(
                 Button::new("custom_icon")
@@ -56,13 +66,17 @@ pub fn open_select_icon(selected: Box<dyn FnOnce(EmbeddedOrRaw, &mut App)>, wind
                                 .open_single_file();
                             let picker_task = cx
                                 .background_executor()
-                                .spawn(async move { picker.show().map_err(|error| error.to_string()) });
+                                .spawn(async move {
+                                    match picker.show() {
+                                        Ok(Some(path)) => Some(crate::instance_icon::process_icon_file(&path)),
+                                        Ok(None) => None,
+                                        Err(error) => Some(Err(format!("Unable to open image picker: {error}"))),
+                                    }
+                                });
                             let selected = selected.clone();
                             *select_file_task.write() = window.spawn(cx, async move |cx| {
-                                let result = match picker_task.await {
-                                    Ok(Some(path)) => crate::instance_icon::process_icon_file(&path),
-                                    Ok(None) => return,
-                                    Err(error) => Err(format!("Unable to open image picker: {error}")),
+                                let Some(result) = picker_task.await else {
+                                    return;
                                 };
                                 _ = cx.update(move |window, cx| match result {
                                     Ok(bytes) => {

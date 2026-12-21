@@ -25,6 +25,16 @@ impl InstancePage {
     pub fn new(instance_id: InstanceID, data: &DataEntities, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let instance = data.instances.read(cx).entries.get(&instance_id).unwrap().clone();
 
+        // Preload content folders in the background so switching tabs shows cached data immediately.
+        {
+            let entry = instance.read(cx);
+            entry.content_states.observe(bridge::instance::ContentFolder::Mods);
+            entry.content_states.observe(bridge::instance::ContentFolder::ResourcePacks);
+            if entry.configuration.show_shader_tab {
+                entry.content_states.observe(bridge::instance::ContentFolder::Shaders);
+            }
+        }
+
         let instance_subpage = InterfaceConfig::get(cx).instance_subpage;
         let subpage = instance_subpage.create(&instance, data, data.backend_handle.clone(), window, cx);
 

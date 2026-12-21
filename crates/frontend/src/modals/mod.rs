@@ -28,6 +28,7 @@ where
     use gpui_component::WindowExt;
     window.open_dialog(cx, move |dialog, window, cx| {
         let dialog = build(dialog, window, cx);
+        let dialog = crate::theme_surfaces::constrain_dialog_to_window(dialog, window);
         crate::theme_surfaces::style_dialog(dialog, cx)
     });
 }

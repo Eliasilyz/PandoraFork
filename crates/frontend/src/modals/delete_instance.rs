@@ -31,7 +31,7 @@ pub fn open_delete_instance(
         }
     });
 
-    window.open_dialog(cx, move |dialog, _, cx| {
+    crate::modals::open_dialog(window, cx, move |dialog, _, cx| {
         let _ = &_input_subscription;
 
         let stage_val = stage.load(Ordering::Relaxed);
@@ -85,24 +85,21 @@ pub fn open_delete_instance(
             }
         };
 
-        crate::modals::style_dialog(
-            dialog
-                .on_ok({
-                    let backend_handle = backend_handle.clone();
-                    move |_, _, _| {
-                        if stage_val != 2 || !correct {
-                            return false;
-                        }
-                        backend_handle.send(bridge::message::MessageToBackend::DeleteInstance {
-                            id: instance
-                        });
-                        true
+        dialog
+            .on_ok({
+                let backend_handle = backend_handle.clone();
+                move |_, _, _| {
+                    if stage_val != 2 || !correct {
+                        return false;
                     }
-                })
-                .title(title.clone())
-                .child(content),
-            cx,
-        )
+                    backend_handle.send(bridge::message::MessageToBackend::DeleteInstance {
+                        id: instance
+                    });
+                    true
+                }
+            })
+            .title(title.clone())
+            .child(content)
     });
 
 }

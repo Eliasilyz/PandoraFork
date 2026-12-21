@@ -419,6 +419,19 @@ pub fn search_highlight_colors(cx: &App) -> (Hsla, Hsla) {
     (bg, fg)
 }
 
+/// Ensures a dialog stays within the current window viewport so its title and footer
+/// remain visible and its body scrolls on small screens.
+pub fn constrain_dialog_to_window(dialog: Dialog, window: &Window) -> Dialog {
+    let viewport = window.viewport_size();
+    let margin_top = (viewport.height * 0.06).max(px(16.0)).min(px(48.0));
+    let max_height = (viewport.height - margin_top - px(16.0)).max(px(120.0));
+    let max_width = (viewport.width - px(32.0)).max(px(240.0));
+
+    let dialog = dialog.margin_top(margin_top);
+    let dialog = gpui::Styled::max_h(dialog, max_height);
+    gpui::Styled::max_w(dialog, max_width)
+}
+
 /// Applies customized `modals` surface styling onto a `gpui_component::dialog::Dialog`.
 pub fn style_dialog(dialog: Dialog, cx: &App) -> Dialog {
     let surface = SurfaceTheme::get(cx).modals.clone();
