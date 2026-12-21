@@ -30,10 +30,12 @@ mod id_slab;
 mod persistent;
 mod quickplay_presets;
 mod server_list_pinger;
+pub mod servers;
 mod shortcut;
 mod skin_manager;
 mod syncing;
 mod update;
+pub mod worlds;
 
 pub const KNOWN_SHADER_MODS: &[&'static str] = &["iris", "oculus", "optifine"];
 

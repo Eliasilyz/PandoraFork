@@ -57,6 +57,9 @@ pub struct InstanceWorldSummary {
     pub subtitle: Arc<str>,
     pub relative_path: SafePath,
     pub last_played: i64,
+    pub game_mode: Option<Arc<str>>,
+    pub version: Option<Arc<str>>,
+    pub folder_size_bytes: Option<u64>,
     pub png_icon: Option<UniqueBytes>,
 }
 
@@ -68,12 +71,142 @@ impl InstanceWorldSummary {
 
 #[derive(Debug, Clone)]
 pub struct InstanceServerSummary {
+    pub nbt_index: usize,
     pub name: Arc<str>,
     pub ip: Arc<str>,
+    pub hidden: bool,
+    pub accept_textures: Option<bool>,
     pub png_icon: Option<UniqueBytes>,
     pub pinging: bool,
     pub status: Option<Arc<ServerStatus>>,
     pub ping: Option<Duration>,
+}
+
+pub const DEFAULT_SERVER_NAME: &str = "Minecraft Server";
+
+pub fn normalize_server_name(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        DEFAULT_SERVER_NAME.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn parse_server_address(input: &str) -> Result<(String, Option<u16>), String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Server address cannot be empty.".to_string());
+    }
+
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("Server address cannot contain spaces.".to_string());
+    }
+
+    if let Some(after_bracket) = trimmed.strip_prefix('[') {
+        let Some((ipv6_str, rest)) = after_bracket.split_once(']') else {
+            return Err("Unclosed '[' in IPv6 address. Example: [::1]:25565".to_string());
+        };
+        if ipv6_str.is_empty() || ipv6_str.parse::<std::net::Ipv6Addr>().is_err() {
+            return Err("Invalid IPv6 address inside brackets.".to_string());
+        }
+        if rest.is_empty() {
+            return Ok((format!("[{ipv6_str}]"), None));
+        }
+        let Some(port_str) = rest.strip_prefix(':') else {
+            return Err("Invalid characters after ']' in IPv6 address. Expected ':port'.".to_string());
+        };
+        let port = parse_port(port_str)?;
+        return Ok((format!("[{ipv6_str}]"), Some(port)));
+    }
+
+    if trimmed.contains('[') || trimmed.contains(']') {
+        return Err("IPv6 addresses must be enclosed in brackets, e.g. [::1]:25565.".to_string());
+    }
+
+    let colon_count = trimmed.matches(':').count();
+    if colon_count > 1 {
+        return Err("IPv6 addresses must be enclosed in brackets, e.g. [::1] or [::1]:25565.".to_string());
+    }
+
+    if let Some((host, port_str)) = trimmed.split_once(':') {
+        if host.is_empty() {
+            return Err("Server host cannot be empty.".to_string());
+        }
+        let port = parse_port(port_str)?;
+        validate_host(host)?;
+        Ok((host.to_string(), Some(port)))
+    } else {
+        validate_host(trimmed)?;
+        Ok((trimmed.to_string(), None))
+    }
+}
+
+pub fn format_normalized_server_address(input: &str) -> Result<String, String> {
+    let (host, port) = parse_server_address(input)?;
+    Ok(match port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    })
+}
+
+fn parse_port(port_str: &str) -> Result<u16, String> {
+    if port_str.is_empty() {
+        return Err("Port number is missing after ':'.".to_string());
+    }
+    if !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Port must be a number between 1 and 65535.".to_string());
+    }
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| "Port must be a number between 1 and 65535.".to_string())?;
+    if port == 0 {
+        return Err("Port must be between 1 and 65535.".to_string());
+    }
+    Ok(port)
+}
+
+fn validate_host(host: &str) -> Result<(), String> {
+    if host.is_empty() {
+        return Err("Server host cannot be empty.".to_string());
+    }
+    if host.contains('/') || host.contains('\\') || host.contains('?') || host.contains('#') {
+        return Err("Server address must be a host or IP, not a URL.".to_string());
+    }
+    if host.starts_with('.') || host.ends_with('.') || host.contains("..") {
+        return Err("Invalid host name.".to_string());
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
+        return Err("Server host contains invalid characters.".to_string());
+    }
+    Ok(())
+}
+
+pub fn supports_trash() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::path::Path::new("/usr/bin/osascript").is_file()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        static HAS_GIO: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *HAS_GIO.get_or_init(|| {
+            std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|dir| dir.join("gio").is_file())
+            })
+        })
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        false
+    }
 }
 
 #[derive(Debug, Clone)]

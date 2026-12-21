@@ -1,18 +1,28 @@
-use std::ffi::OsString;
+use std::{ffi::OsString, path::Path, sync::Arc};
 
 use bridge::{
     handle::BackendHandle,
-    instance::{InstanceID, InstanceServerSummary, InstanceWorldSummary},
+    instance::{InstanceID, InstanceServerSummary, InstanceStatus, InstanceWorldSummary},
     message::{BridgeDataLoadState, MessageToBackend, QuickPlayLaunch},
     serial::AtomicOptionSerial,
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme as _, Colorize, Disableable, IndexPath, Sizable, Theme, button::{Button, ButtonVariants}, h_flex, list::{List, ListDelegate, ListItem, ListState}, spinner::Spinner, v_flex
+    ActiveTheme as _, Colorize, Disableable, IndexPath, Sizable, Theme,
+    alert::Alert,
+    button::{Button, ButtonVariants},
+    h_flex,
+    list::{List, ListDelegate, ListItem, ListState},
+    spinner::Spinner,
+    v_flex,
 };
 
 use crate::{
-    entity::{DataEntities, instance::InstanceEntry}, icon::PandoraIcon, interface_config::InterfaceConfig, png_render_cache, root,
+    entity::{DataEntities, instance::InstanceEntry},
+    icon::PandoraIcon,
+    interface_config::InterfaceConfig,
+    modals::{server_dialog, world_dialog},
+    png_render_cache, root,
 };
 
 pub struct InstanceQuickplaySubpage {
@@ -36,6 +46,8 @@ impl InstanceQuickplaySubpage {
         let instance_entity = instance.clone();
         let instance = instance.read(cx);
         let instance_id = instance.id;
+        let is_running = instance.status != InstanceStatus::NotRunning;
+        let saves_folder: Arc<Path> = instance.dot_minecraft_folder.join("saves").into();
 
         let worlds_state = instance.worlds_state.clone();
         let servers_state = instance.servers_state.clone();
@@ -44,10 +56,13 @@ impl InstanceQuickplaySubpage {
         let worlds_list_delegate = WorldsListDelegate {
             id: instance_id,
             name: instance.name.clone(),
+            saves_folder,
             data: data.clone(),
+            is_running,
             loaded: worlds.is_some(),
             worlds: worlds.clone().unwrap_or_default(),
             searched: worlds.unwrap_or_default(),
+            search_query: String::new(),
         };
 
         let servers = instance.servers.read(cx).clone().map(|l| l.to_vec());
@@ -55,6 +70,7 @@ impl InstanceQuickplaySubpage {
             id: instance_id,
             name: instance.name.clone(),
             data: data.clone(),
+            is_running,
             loaded: servers.is_some(),
             servers: servers.clone().unwrap_or_default(),
             searched: servers.unwrap_or_default(),
@@ -69,14 +85,14 @@ impl InstanceQuickplaySubpage {
             cx.observe(&worlds, |list: &mut ListState<WorldsListDelegate>, worlds, cx| {
                 let worlds = worlds.read(cx).clone().map(|l| l.to_vec());
                 let delegate = list.delegate_mut();
-                delegate.loaded = worlds.is_some();
-                delegate.worlds = worlds.clone().unwrap_or_default();
-                delegate.searched = worlds.unwrap_or_default();
+                delegate.set_worlds(worlds);
                 cx.notify();
             })
             .detach();
 
-            ListState::new(worlds_list_delegate, window2, cx).selectable(false).searchable(true)
+            ListState::new(worlds_list_delegate, window2, cx)
+                .selectable(false)
+                .searchable(true)
         });
 
         let server_list = cx.new(move |cx| {
@@ -88,10 +104,32 @@ impl InstanceQuickplaySubpage {
             })
             .detach();
 
-            ListState::new(servers_list_delegate, window, cx).selectable(false).searchable(true)
+            ListState::new(servers_list_delegate, window, cx)
+                .selectable(false)
+                .searchable(true)
         });
 
-        cx.observe(&instance_entity, |_, _, cx| {
+        let world_list_for_status = world_list.clone();
+        let server_list_for_status = server_list.clone();
+        cx.observe(&instance_entity, move |_, instance, cx| {
+            let entry = instance.read(cx);
+            let running = entry.status != InstanceStatus::NotRunning;
+            let saves_folder: Arc<Path> = entry.dot_minecraft_folder.join("saves").into();
+            world_list_for_status.update(cx, |list, cx| {
+                let delegate = list.delegate_mut();
+                if delegate.is_running != running || delegate.saves_folder != saves_folder {
+                    delegate.is_running = running;
+                    delegate.saves_folder = saves_folder;
+                    cx.notify();
+                }
+            });
+            server_list_for_status.update(cx, |list, cx| {
+                let delegate = list.delegate_mut();
+                if delegate.is_running != running {
+                    delegate.is_running = running;
+                    cx.notify();
+                }
+            });
             cx.notify();
         })
         .detach();
@@ -115,21 +153,144 @@ impl Render for InstanceQuickplaySubpage {
         let instance = self.instance.read(cx);
         let playtime = instance.playtime;
         let instance_id = instance.id;
+        let is_running = instance.status != InstanceStatus::NotRunning;
+        let saves_folder: Arc<Path> = instance.dot_minecraft_folder.join("saves").into();
+        let worlds_count = instance.worlds.read(cx).as_ref().map(|w| w.len());
+        let servers_count = instance.servers.read(cx).as_ref().map(|s| s.len());
 
         self.worlds_state.set_observed();
         if self.worlds_state.should_load() {
-            self.backend_handle
-                .send_with_serial(MessageToBackend::RequestLoadWorlds { id: instance_id }, &self.worlds_serial);
+            self.backend_handle.send_with_serial(
+                MessageToBackend::RequestLoadWorlds { id: instance_id },
+                &self.worlds_serial,
+            );
         }
 
         self.servers_state.set_observed();
         if self.servers_state.should_load() {
-            self.backend_handle
-                .send_with_serial(MessageToBackend::RequestLoadServers { id: instance_id }, &self.servers_serial);
+            self.backend_handle.send_with_serial(
+                MessageToBackend::RequestLoadServers { id: instance_id },
+                &self.servers_serial,
+            );
         }
 
-        let worlds_header = div().mb_1().ml_1().text_lg().child(t::instance::worlds());
-        let servers_header = div().mb_1().ml_1().text_lg().child(t::instance::servers());
+        let worlds_title: SharedString = match worlds_count {
+            Some(n) => format!("{} ({n})", t::instance::worlds()).into(),
+            None => t::instance::worlds().into(),
+        };
+        let servers_title: SharedString = match servers_count {
+            Some(n) => format!("{} ({n})", t::instance::servers()).into(),
+            None => t::instance::servers().into(),
+        };
+
+        let worlds_header = h_flex()
+            .mb_1()
+            .ml_1()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .child(div().text_lg().truncate().child(worlds_title))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("refresh_worlds")
+                            .compact()
+                            .small()
+                            .ghost()
+                            .icon(PandoraIcon::RefreshCcw)
+                            .tooltip("Refresh worlds")
+                            .on_click({
+                                let backend = self.backend_handle.clone();
+                                move |_, _, _| {
+                                    backend.send(MessageToBackend::RefreshWorlds { id: instance_id });
+                                }
+                            }),
+                    )
+                    .child(
+                        Button::new("open_saves_folder")
+                            .compact()
+                            .small()
+                            .ghost()
+                            .icon(PandoraIcon::FolderOpen)
+                            .tooltip("Open saves folder")
+                            .on_click({
+                                let saves_folder = saves_folder.clone();
+                                move |_, window, cx| {
+                                    crate::open_folder(&saves_folder, window, cx);
+                                }
+                            }),
+                    )
+                    .child(
+                        Button::new("import_world")
+                            .compact()
+                            .small()
+                            .info()
+                            .icon(PandoraIcon::Plus)
+                            .label("Import")
+                            .disabled(is_running)
+                            .on_click({
+                                let backend = self.backend_handle.clone();
+                                move |_, window, cx| {
+                                    world_dialog::open_import_world_dialog(
+                                        instance_id,
+                                        backend.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }),
+                    ),
+            );
+
+        let servers_header = h_flex()
+            .mb_1()
+            .ml_1()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .child(div().text_lg().truncate().child(servers_title))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(
+                        Button::new("refresh_servers")
+                            .compact()
+                            .small()
+                            .ghost()
+                            .icon(PandoraIcon::RefreshCcw)
+                            .tooltip("Refresh and re-ping servers")
+                            .on_click({
+                                let backend = self.backend_handle.clone();
+                                move |_, _, _| {
+                                    backend.send(MessageToBackend::RefreshServers { id: instance_id });
+                                }
+                            }),
+                    )
+                    .child(
+                        Button::new("add_server")
+                            .compact()
+                            .small()
+                            .info()
+                            .icon(PandoraIcon::Plus)
+                            .label("Add")
+                            .disabled(is_running)
+                            .on_click({
+                                let backend = self.backend_handle.clone();
+                                move |_, window, cx| {
+                                    server_dialog::open_add_server_dialog(
+                                        instance_id,
+                                        backend.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }),
+                    ),
+            );
+
         let total_playtime = format_playtime(playtime.total_secs);
         let current_session = if playtime.current_session_secs > 0 {
             format_playtime(playtime.current_session_secs)
@@ -141,9 +302,21 @@ impl Render for InstanceQuickplaySubpage {
             .p_4()
             .gap_4()
             .size_full()
+            .min_w_0()
+            .min_h_0()
+            .when(is_running, |this| {
+                this.child(
+                    Alert::warning(
+                        "running_warning",
+                        "This instance is currently running. Editing servers or worlds is disabled because the game can overwrite changes.",
+                    )
+                    .icon(PandoraIcon::TriangleAlert),
+                )
+            })
             .child(
                 h_flex()
                     .gap_4()
+                    .flex_wrap()
                     .child(card(
                         t::instance::current_session(),
                         current_session.into(),
@@ -157,12 +330,14 @@ impl Render for InstanceQuickplaySubpage {
             )
             .child(
                 h_flex()
-                    .size_full()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
                     .gap_4()
                     .child(
-                        v_flex().size_full().child(worlds_header).child(
+                        v_flex().flex_1().min_w_0().h_full().child(worlds_header).child(
                             crate::theme_surfaces::style_card(
-                                v_flex().text_base().size_full(),
+                                v_flex().text_base().flex_1().min_w_0().min_h_0(),
                                 theme.radius,
                                 cx,
                             )
@@ -170,9 +345,9 @@ impl Render for InstanceQuickplaySubpage {
                         ),
                     )
                     .child(
-                        v_flex().size_full().child(servers_header).child(
+                        v_flex().flex_1().min_w_0().h_full().child(servers_header).child(
                             crate::theme_surfaces::style_card(
-                                v_flex().text_base().size_full(),
+                                v_flex().text_base().flex_1().min_w_0().min_h_0(),
                                 theme.radius,
                                 cx,
                             )
@@ -212,13 +387,62 @@ fn format_playtime(total_secs: u64) -> SharedString {
     }
 }
 
+fn format_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 pub struct WorldsListDelegate {
     id: InstanceID,
     name: SharedString,
+    saves_folder: Arc<Path>,
     data: DataEntities,
+    is_running: bool,
     loaded: bool,
     worlds: Vec<InstanceWorldSummary>,
     searched: Vec<InstanceWorldSummary>,
+    search_query: String,
+}
+
+impl WorldsListDelegate {
+    fn set_worlds(&mut self, worlds: Option<Vec<InstanceWorldSummary>>) {
+        self.loaded = worlds.is_some();
+        self.worlds = worlds.unwrap_or_default();
+        self.searched = self.apply_search(&self.search_query);
+    }
+
+    fn apply_search(&self, query: &str) -> Vec<InstanceWorldSummary> {
+        let trimmed = query.trim().to_lowercase();
+        if trimmed.is_empty() {
+            self.worlds.clone()
+        } else {
+            self.worlds
+                .iter()
+                .filter(|w| {
+                    w.title.to_lowercase().contains(&trimmed)
+                        || w.subtitle.to_lowercase().contains(&trimmed)
+                        || w.relative_path.as_str().to_lowercase().contains(&trimmed)
+                        || w.version
+                            .as_deref()
+                            .is_some_and(|v| v.to_lowercase().contains(&trimmed))
+                        || w.game_mode
+                            .as_deref()
+                            .is_some_and(|g| g.to_lowercase().contains(&trimmed))
+                })
+                .cloned()
+                .collect()
+        }
+    }
 }
 
 impl ListDelegate for WorldsListDelegate {
@@ -245,6 +469,27 @@ impl ListDelegate for WorldsListDelegate {
             .child(Spinner::new().color(cx.theme().muted_foreground).with_size(px(36.0)))
     }
 
+    fn render_empty(&mut self, _window: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
+        let message: SharedString = if self.search_query.trim().is_empty() {
+            "No worlds found. Click Import to add a world folder or zip.".into()
+        } else {
+            "No worlds match your search.".into()
+        };
+        v_flex()
+            .w_full()
+            .py_8()
+            .px_4()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(message),
+            )
+    }
+
     fn render_item(
         &mut self,
         ix: IndexPath,
@@ -252,34 +497,143 @@ impl ListDelegate for WorldsListDelegate {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let summary = self.searched.get(ix.row)?;
+        let is_running = self.is_running;
 
         let icon = if let Some(png_icon) = summary.png_icon.as_ref() {
             png_render_cache::render(png_icon.clone(), cx)
         } else {
             gpui::img(ImageSource::Resource(Resource::Embedded("images/default_world.png".into())))
         };
+        let theme = cx.theme();
 
-        let description = v_flex().child(SharedString::from(summary.title.clone())).child(
-            div()
-                .text_color(Hsla {
-                    h: 0.0,
-                    s: 0.0,
-                    l: 0.5,
-                    a: 1.0,
-                })
-                .child(SharedString::from(summary.subtitle.clone())),
-        );
+        let mut meta_parts: Vec<String> = Vec::with_capacity(3);
+        if let Some(mode) = summary.game_mode.as_deref() {
+            meta_parts.push(mode.to_string());
+        }
+        if let Some(version) = summary.version.as_deref() {
+            meta_parts.push(version.to_string());
+        }
+        match summary.folder_size_bytes {
+            Some(bytes) => meta_parts.push(format_bytes(bytes)),
+            None => meta_parts.push("Calculating size...".to_string()),
+        }
+        let meta_line: SharedString = meta_parts.join(" • ").into();
+
+        let description = v_flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_x_hidden()
+            .gap_0p5()
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(SharedString::from(summary.title.clone())),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(summary.subtitle.clone())),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(meta_line),
+            );
 
         let id = self.id;
         let name = self.name.clone();
         let data = self.data.clone();
         let target = summary.relative_path.file_name().unwrap_or_default().to_owned();
+        let world_path: Arc<Path> = summary.path(&self.saves_folder).into();
+        let rel_for_rename = summary.relative_path.clone();
+        let rel_for_delete = summary.relative_path.clone();
+        let world_title: SharedString = summary.title.clone().into();
+        let folder_name: SharedString = summary
+            .relative_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string()
+            .into();
+
+        let backend_rename = data.backend_handle.clone();
+        let backend_delete = data.backend_handle.clone();
+        let row_index = ix.row;
+
+        let actions = h_flex()
+            .gap_1()
+            .flex_shrink_0()
+            .child(
+                Button::new(("world-open", row_index))
+                    .compact()
+                    .small()
+                    .ghost()
+                    .icon(PandoraIcon::FolderOpen)
+                    .tooltip("Open world folder")
+                    .on_click(move |_, window, cx| {
+                        crate::open_folder(&world_path, window, cx);
+                    }),
+            )
+            .child(
+                Button::new(("world-rename", row_index))
+                    .compact()
+                    .small()
+                    .ghost()
+                    .icon(PandoraIcon::Type)
+                    .tooltip("Rename world")
+                    .disabled(is_running)
+                    .on_click({
+                        let world_title = world_title.clone();
+                        move |_, window, cx| {
+                            world_dialog::open_rename_world_dialog(
+                                id,
+                                rel_for_rename.clone(),
+                                world_title.clone(),
+                                backend_rename.clone(),
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+            )
+            .child(
+                Button::new(("world-delete", row_index))
+                    .compact()
+                    .small()
+                    .danger()
+                    .ghost()
+                    .icon(PandoraIcon::Trash2)
+                    .tooltip("Delete world")
+                    .disabled(is_running)
+                    .on_click(move |_, window, cx| {
+                        world_dialog::open_delete_world_dialog(
+                            id,
+                            rel_for_delete.clone(),
+                            world_title.clone(),
+                            folder_name.clone(),
+                            backend_delete.clone(),
+                            window,
+                            cx,
+                        );
+                    }),
+            );
+
         let item = ListItem::new(ix).p_1().child(
             h_flex()
-                .gap_1()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .items_center()
                 .child(
-                    div()
-                        .child(Button::new(ix).success().icon(PandoraIcon::Play).on_click(move |_, window, cx| {
+                    Button::new(("world-play", row_index))
+                        .success()
+                        .icon(PandoraIcon::Play)
+                        .flex_shrink_0()
+                        .on_click(move |_, window, cx| {
                             root::start_instance(
                                 id,
                                 name.clone(),
@@ -288,22 +642,32 @@ impl ListDelegate for WorldsListDelegate {
                                 window,
                                 cx,
                             );
-                        }))
-                        .px_2(),
+                        }),
                 )
-                .child(icon.size_16().min_w_16().min_h_16())
-                .child(description),
+                .child(icon.size_12().min_w_12().min_h_12().flex_shrink_0())
+                .child(description)
+                .child(actions),
         );
 
         Some(item)
     }
 
-    fn set_selected_index(&mut self, _ix: Option<IndexPath>, _window: &mut Window, _cx: &mut Context<ListState<Self>>) {
+    fn set_selected_index(
+        &mut self,
+        _ix: Option<IndexPath>,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) {
     }
 
-    fn perform_search(&mut self, query: &str, _window: &mut Window, _cx: &mut Context<ListState<Self>>) -> Task<()> {
-        self.searched = self.worlds.iter().filter(|w| w.title.contains(query)).cloned().collect();
-
+    fn perform_search(
+        &mut self,
+        query: &str,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) -> Task<()> {
+        self.search_query = query.to_string();
+        self.searched = self.apply_search(query);
         Task::ready(())
     }
 }
@@ -312,6 +676,7 @@ pub struct ServersListDelegate {
     id: InstanceID,
     name: SharedString,
     data: DataEntities,
+    is_running: bool,
     loaded: bool,
     servers: Vec<InstanceServerSummary>,
     searched: Vec<InstanceServerSummary>,
@@ -342,6 +707,27 @@ impl ListDelegate for ServersListDelegate {
             .child(Spinner::new().color(cx.theme().muted_foreground).with_size(px(36.0)))
     }
 
+    fn render_empty(&mut self, _window: &mut Window, cx: &mut Context<ListState<Self>>) -> impl IntoElement {
+        let message: SharedString = if self.search_query.trim().is_empty() {
+            "No servers yet. Click Add to add a server.".into()
+        } else {
+            "No servers match your search.".into()
+        };
+        v_flex()
+            .w_full()
+            .py_8()
+            .px_4()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(message),
+            )
+    }
+
     fn render_item(
         &mut self,
         ix: IndexPath,
@@ -349,11 +735,11 @@ impl ListDelegate for ServersListDelegate {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<Self::Item> {
         let interface_config = InterfaceConfig::get(cx);
-
         let hide_server_addresses = interface_config.hide_server_addresses;
 
         let summary = self.searched.get(ix.row)?;
         let can_reorder = self.can_reorder();
+        let is_running = self.is_running;
 
         let icon = if let Some(png_icon) = summary.png_icon.as_ref() {
             png_render_cache::render(png_icon.clone(), cx)
@@ -368,64 +754,140 @@ impl ListDelegate for ServersListDelegate {
         };
         let theme = cx.theme();
         let description = v_flex()
+            .flex_1()
             .min_w_0()
-            .w(px(542.0))
-            .max_w(px(542.0))
-            .gap_2()
-            .line_height(rems(1.0))
-            .overflow_x_hidden()
-            .child(h_flex()
-                .gap_2()
-                .child(SharedString::from(summary.name.clone()))
-                .child(div()
-                    .flex_1()
-                    .text_color(theme.muted_foreground)
-                    .child(ip_text))
-                .when_some(summary.status.as_ref(), |this, status| {
-                    if let Some(players) = &status.players {
-                        this.child(div()
+            .gap_1()
+            .overflow_hidden()
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap_2()
+                    .items_center()
+                    .line_height(rems(1.25))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_shrink(1.0)
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(summary.name.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child(format!("{}/{}", players.online, players.max)))
-                    } else {
-                        this.child(div()
-                            .text_color(theme.muted_foreground)
-                            .child("???"))
-                    }
-                })
-                .when_some(summary.ping.as_ref(), |this, ping| {
-                    let millis = ping.as_millis();
+                            .child(ip_text),
+                    )
+                    .when(summary.hidden, |this| {
+                        this.child(
+                            div()
+                                .text_xs()
+                                .px_1()
+                                .rounded(theme.radius)
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_color(theme.muted_foreground)
+                                .flex_shrink_0()
+                                .child("hidden"),
+                        )
+                    })
+                    .when_some(summary.status.as_ref(), |this, status| {
+                        if let Some(players) = &status.players {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("{}/{}", players.online, players.max)),
+                            )
+                        } else {
+                            this.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground)
+                                    .child("???"),
+                            )
+                        }
+                    })
+                    .when_some(summary.ping.as_ref(), |this, ping| {
+                        let millis = ping.as_millis();
+                        let color = if millis < 25 {
+                            theme.success
+                        } else if millis < 175 {
+                            theme.warning.mix_oklab(theme.success, (millis - 25) as f32 / 150.0)
+                        } else if millis < 575 {
+                            theme.danger.mix_oklab(theme.warning, (millis - 175) as f32 / 400.0)
+                        } else {
+                            theme.danger
+                        };
 
-                    let color = if millis < 25 {
-                        theme.success
-                    } else if millis < 175 {
-                        theme.warning.mix_oklab(theme.success, (millis-25) as f32 / 150.0)
-                    } else if millis < 575 {
-                        theme.danger.mix_oklab(theme.warning, (millis-175) as f32 / 400.0)
-                    } else {
-                        theme.danger
-                    };
-
-                    this.child(div().text_color(color).child(format!("{}ms", millis)))
-                })
-                .when(summary.status.is_none() && summary.pinging, |this| {
-                    this.child(t::instance::quickplay::pinging())
-                })
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_sm()
+                                .text_color(color)
+                                .child(format!("{millis}ms")),
+                        )
+                    })
+                    .when(summary.status.is_none() && summary.pinging, |this| {
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child(t::instance::quickplay::pinging()),
+                        )
+                    }),
             )
             .when_some(summary.status.as_ref(), |this, status| {
-                this.child(div()
-                    .whitespace_nowrap()
-                    .line_clamp(2)
-                    .h(rems(2.0))
-                    .text_2xl()
-                    .font_family("Minecraft Default")
-                    .child(crate::component::create_styled_text(&status.description, false)))
+                this.child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap_1()
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .line_clamp(2)
+                                .text_lg()
+                                .line_height(rems(1.4))
+                                .max_h(rems(2.8))
+                                .font_family("Minecraft Default")
+                                .child(crate::component::create_styled_text(&status.description, false)),
+                        )
+                        .when_some(status.version.as_ref(), |this, version| {
+                            this.child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .line_height(rems(1.15))
+                                    .text_color(theme.muted_foreground)
+                                    .child(SharedString::from(version.name.clone())),
+                            )
+                        }),
+                )
             })
-            .when(summary.status.is_none() && !summary.pinging, |this| {
-                this.child(div()
-                    .whitespace_nowrap()
-                    .text_color(theme.danger)
-                    .h(rems(2.0))
-                    .child(t::instance::quickplay::unable_to_get_status()))
+            .when(summary.status.is_none() && !summary.pinging && !summary.hidden, |this| {
+                this.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .line_height(rems(1.2))
+                        .text_color(theme.danger)
+                        .child(t::instance::quickplay::unable_to_get_status()),
+                )
             });
 
         let id = self.id;
@@ -433,79 +895,145 @@ impl ListDelegate for ServersListDelegate {
         let data = self.data.clone();
         let target = OsString::from(summary.ip.to_string());
         let row_index = ix.row;
+        let server_for_edit = summary.clone();
+        let nbt_index = summary.nbt_index;
+        let server_name_for_delete: SharedString = summary.name.clone().into();
+        let server_ip_for_delete: SharedString = summary.ip.clone().into();
+        let backend_edit = data.backend_handle.clone();
+        let backend_delete = data.backend_handle.clone();
 
         let move_up = Button::new(("server-up", row_index))
             .compact()
             .small()
+            .ghost()
             .icon(PandoraIcon::ArrowUp)
-            .disabled(!can_reorder || row_index == 0)
+            .tooltip("Move up")
+            .disabled(!can_reorder || is_running || row_index == 0)
             .on_click(cx.listener(move |this, _, _, cx| {
                 let delegate = this.delegate_mut();
-                if !delegate.can_reorder() || row_index == 0 {
+                if !delegate.can_reorder() || delegate.is_running || row_index == 0 {
                     return;
                 }
-                delegate.reorder_servers(row_index, row_index.saturating_sub(1), cx);
+                let from_nbt = delegate.searched[row_index].nbt_index;
+                let to_nbt = delegate.searched[row_index - 1].nbt_index;
+                delegate.reorder_servers(from_nbt, to_nbt, cx);
             }));
 
         let move_down = Button::new(("server-down", row_index))
             .compact()
             .small()
+            .ghost()
             .icon(PandoraIcon::ArrowDown)
-            .disabled(!can_reorder || row_index + 1 >= self.searched.len())
+            .tooltip("Move down")
+            .disabled(!can_reorder || is_running || row_index + 1 >= self.searched.len())
             .on_click(cx.listener(move |this, _, _, cx| {
                 let delegate = this.delegate_mut();
-                if !delegate.can_reorder() || row_index + 1 >= delegate.searched.len() {
+                if !delegate.can_reorder() || delegate.is_running || row_index + 1 >= delegate.searched.len() {
                     return;
                 }
-                delegate.reorder_servers(row_index, row_index + 1, cx);
+                let from_nbt = delegate.searched[row_index].nbt_index;
+                let to_nbt = delegate.searched[row_index + 1].nbt_index;
+                delegate.reorder_servers(from_nbt, to_nbt, cx);
             }));
 
-        let item = ListItem::new(ix)
-            .p_1()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .child(Button::new(ix).success().icon(PandoraIcon::Play).on_click(move |_, window, cx| {
-                                root::start_instance(
-                                    id,
-                                    name.clone(),
-                                    Some(QuickPlayLaunch::Multiplayer(target.clone())),
-                                    &data,
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .px_2(),
-                    )
-                    .child(icon.size_16().min_w_16().min_h_16())
-                    .child(description)
-                    .child(v_flex()
+        let edit_btn = Button::new(("server-edit", row_index))
+            .compact()
+            .small()
+            .ghost()
+            .icon(PandoraIcon::Settings)
+            .tooltip("Edit server")
+            .disabled(is_running)
+            .on_click(move |_, window, cx| {
+                server_dialog::open_edit_server_dialog(
+                    id,
+                    server_for_edit.clone(),
+                    backend_edit.clone(),
+                    window,
+                    cx,
+                );
+            });
+
+        let delete_btn = Button::new(("server-delete", row_index))
+            .compact()
+            .small()
+            .danger()
+            .ghost()
+            .icon(PandoraIcon::Trash2)
+            .tooltip("Delete server")
+            .disabled(is_running)
+            .on_click(move |_, window, cx| {
+                server_dialog::open_delete_server_dialog(
+                    id,
+                    nbt_index,
+                    server_name_for_delete.clone(),
+                    server_ip_for_delete.clone(),
+                    backend_delete.clone(),
+                    window,
+                    cx,
+                );
+            });
+
+        let item = ListItem::new(ix).px_2().py_2().child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .items_center()
+                .child(
+                    Button::new(("server-play", row_index))
+                        .success()
+                        .icon(PandoraIcon::Play)
+                        .flex_shrink_0()
+                        .on_click(move |_, window, cx| {
+                            root::start_instance(
+                                id,
+                                name.clone(),
+                                Some(QuickPlayLaunch::Multiplayer(target.clone())),
+                                &data,
+                                window,
+                                cx,
+                            );
+                        }),
+                )
+                .child(icon.size_12().min_w_12().min_h_12().flex_shrink_0())
+                .child(description)
+                .child(
+                    h_flex()
                         .gap_1()
-                        .child(move_up)
-                        .child(move_down)
-                        .px_2(),
-                    ),
-            );
+                        .flex_shrink_0()
+                        .items_center()
+                        .child(v_flex().gap_0p5().child(move_up).child(move_down))
+                        .child(edit_btn)
+                        .child(delete_btn),
+                ),
+        );
 
         Some(item)
     }
 
-    fn set_selected_index(&mut self, _ix: Option<IndexPath>, _window: &mut Window, _cx: &mut Context<ListState<Self>>) {
+    fn set_selected_index(
+        &mut self,
+        _ix: Option<IndexPath>,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) {
     }
 
-    fn perform_search(&mut self, query: &str, _window: &mut Window, _cx: &mut Context<ListState<Self>>) -> Task<()> {
+    fn perform_search(
+        &mut self,
+        query: &str,
+        _window: &mut Window,
+        _cx: &mut Context<ListState<Self>>,
+    ) -> Task<()> {
         self.search_query = query.to_string();
         self.searched = self.apply_search(query);
-
         Task::ready(())
     }
 }
 
 impl ServersListDelegate {
     fn can_reorder(&self) -> bool {
-        self.search_query.is_empty()
+        self.search_query.trim().is_empty()
     }
 
     fn set_servers(&mut self, servers: Option<Vec<InstanceServerSummary>>) {
@@ -515,15 +1043,28 @@ impl ServersListDelegate {
     }
 
     fn apply_search(&self, query: &str) -> Vec<InstanceServerSummary> {
-        if query.is_empty() {
+        let trimmed = query.trim().to_lowercase();
+        if trimmed.is_empty() {
             self.servers.clone()
         } else {
-            self.servers.iter().filter(|w| w.name.contains(query)).cloned().collect()
+            self.servers
+                .iter()
+                .filter(|s| {
+                    s.name.to_lowercase().contains(&trimmed)
+                        || s.ip.to_lowercase().contains(&trimmed)
+                })
+                .cloned()
+                .collect()
         }
     }
 
-    fn reorder_servers(&mut self, from_index: usize, to_index: usize, cx: &mut Context<ListState<Self>>) {
-        if !self.can_reorder() {
+    fn reorder_servers(
+        &mut self,
+        from_index: usize,
+        to_index: usize,
+        cx: &mut Context<ListState<Self>>,
+    ) {
+        if !self.can_reorder() || self.is_running {
             return;
         }
 

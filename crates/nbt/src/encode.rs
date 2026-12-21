@@ -134,6 +134,7 @@ fn write_compound(vec: &mut Vec<u8>, nodes: &Slab<NBTNode>, children: &NBTCompou
 }
 
 fn write_string(vec: &mut Vec<u8>, value: &str) {
-    vec.put_u16(value.len() as _);
-    vec.extend_from_slice(value.as_bytes());
+    let encoded = cesu8::to_java_cesu8(value);
+    vec.put_u16(encoded.len() as _);
+    vec.extend_from_slice(&encoded);
 }

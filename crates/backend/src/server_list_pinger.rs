@@ -71,6 +71,11 @@ impl ServerListPinger {
         protocol_version.as_i64().map(|v| v as i32)
     }
 
+    pub fn clear_cache_for_servers(&self, servers: &[Arc<str>]) {
+        let mut data = self.data.write();
+        data.retain(|(server, _), _| !servers.contains(server));
+    }
+
     pub fn load_status(backend: &Arc<BackendState>, server: Arc<str>, version: Ustr, instance: InstanceID) -> PingResult {
         let protocol_version = {
             let mut protocol_versions = backend.server_list_pinger.protocol_versions.upgradable_read();
@@ -115,18 +120,21 @@ impl ServerListPinger {
 
         let backend = backend.clone();
         tokio::spawn(async move {
-            let (host, port) = if let Some((host, port)) = server.split_once(':') {
-                let Ok(port) = port.parse::<u16>() else {
-                    backend.server_list_pinger.data.write().insert(key.clone(), PingEntry::Failed);
-                    return;
-                };
-                (host, Some(port))
-            } else {
-                (&*server, None)
+            let Ok((raw_host, port)) = bridge::instance::parse_server_address(&server) else {
+                backend.server_list_pinger.data.write().insert(key.clone(), PingEntry::Failed);
+                return;
             };
+            let host = raw_host
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .unwrap_or(&raw_host);
             let status = backend.server_list_pinger.request_status(host, port, protocol_version).await;
             let Ok((status, ping)) = status else {
                 backend.server_list_pinger.data.write().insert(key.clone(), PingEntry::Failed);
+                let mut instance_state = backend.instance_state.write();
+                if let Some(instance) = instance_state.instances.get_mut(instance) {
+                    instance.mark_servers_dirty(&backend, true);
+                }
                 return;
             };
 
@@ -154,7 +162,12 @@ impl ServerListPinger {
             (host.to_string(), port)
         };
 
-        let address = format!("{host}:{port}");
+        let connect_host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        };
+        let address = format!("{connect_host}:{port}");
         let (response, stream) = tokio::time::timeout(TIMEOUT, async {
             let mut stream = TcpStream::connect(address).await?;
 

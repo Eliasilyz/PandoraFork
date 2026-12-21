@@ -519,6 +519,17 @@ impl<'a> CompoundRefMut<'a> {
         }
     }
 
+    pub fn find_list_of_any_mut(&mut self, key: &str) -> Option<ListRefMut<'_>> {
+        let idx = self.find_idx(key)?;
+        match self.get_node(idx) {
+            NBTNode::List { .. } => Some(ListRefMut {
+                nbt: self.nbt,
+                node_idx: idx,
+            }),
+            _ => None,
+        }
+    }
+
     pub fn find_compound_mut(&mut self, key: &str) -> Option<CompoundRefMut<'_>> {
         let idx = self.find_idx(key)?;
         match self.get_node(idx) {
@@ -711,6 +722,47 @@ impl<'a> ListRefMut<'a> {
 
     pub fn len(&self) -> usize {
         self.get_self_node().1.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.get_self_node().1.is_empty()
+    }
+
+    pub fn type_id(&self) -> TagType {
+        self.get_self_node().0
+    }
+
+    pub fn set_type_id(&mut self, new_type_id: TagType) {
+        if let Some(NBTNode::List { type_id, children }) = self.nbt.nodes.get_mut(self.node_idx) {
+            if children.is_empty() || *type_id == new_type_id {
+                *type_id = new_type_id;
+            } else {
+                panic!("Cannot change type of non-empty list from {:?} to {:?}", *type_id, new_type_id);
+            }
+        }
+    }
+
+    pub fn remove_index(&mut self, index: usize) -> bool {
+        let removed_idx = {
+            let (_, children) = self.get_self_node_mut();
+            if index >= children.len() {
+                return false;
+            }
+            children.remove(index)
+        };
+        self.nbt.remove_node(removed_idx);
+        true
+    }
+
+    pub fn get_compound_mut(&mut self, index: usize) -> Option<CompoundRefMut<'_>> {
+        let idx = *self.get_self_node().1.get(index)?;
+        match self.nbt.nodes.get(idx) {
+            Some(NBTNode::Compound(_)) => Some(CompoundRefMut {
+                nbt: self.nbt,
+                node_idx: idx,
+            }),
+            _ => None,
+        }
     }
 
     pub fn move_index(&mut self, from: usize, to: usize) -> bool {

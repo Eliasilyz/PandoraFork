@@ -164,8 +164,45 @@ pub enum MessageToBackend {
     RequestLoadWorlds {
         id: InstanceID,
     },
+    RefreshWorlds {
+        id: InstanceID,
+    },
+    RenameWorld {
+        id: InstanceID,
+        relative_path: crate::safe_path::SafePath,
+        new_name: Arc<str>,
+    },
+    DeleteWorld {
+        id: InstanceID,
+        relative_path: crate::safe_path::SafePath,
+        move_to_trash: bool,
+    },
+    ImportWorld {
+        id: InstanceID,
+        source: PathBuf,
+    },
     RequestLoadServers {
         id: InstanceID,
+    },
+    RefreshServers {
+        id: InstanceID,
+    },
+    AddServer {
+        id: InstanceID,
+        name: Arc<str>,
+        ip: Arc<str>,
+        accept_textures: Option<bool>,
+    },
+    EditServer {
+        id: InstanceID,
+        index: usize,
+        name: Arc<str>,
+        ip: Arc<str>,
+        accept_textures: Option<bool>,
+    },
+    DeleteServer {
+        id: InstanceID,
+        index: usize,
     },
     ReorderServers {
         id: InstanceID,

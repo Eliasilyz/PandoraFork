@@ -80,8 +80,32 @@ impl BackendState {
             MessageToBackend::RequestLoadWorlds { id } => {
                 tokio::task::spawn(Instance::load_worlds(self.clone(), id));
             },
+            MessageToBackend::RefreshWorlds { id } => {
+                tokio::task::spawn(Instance::refresh_worlds(self.clone(), id));
+            },
+            MessageToBackend::RenameWorld { id, relative_path, new_name } => {
+                tokio::task::spawn(Instance::rename_world(self.clone(), id, relative_path, new_name));
+            },
+            MessageToBackend::DeleteWorld { id, relative_path, move_to_trash } => {
+                tokio::task::spawn(Instance::delete_world(self.clone(), id, relative_path, move_to_trash));
+            },
+            MessageToBackend::ImportWorld { id, source } => {
+                tokio::task::spawn(Instance::import_world(self.clone(), id, source));
+            },
             MessageToBackend::RequestLoadServers { id } => {
                 tokio::task::spawn(Instance::load_servers(self.clone(), id));
+            },
+            MessageToBackend::RefreshServers { id } => {
+                tokio::task::spawn(Instance::refresh_servers(self.clone(), id));
+            },
+            MessageToBackend::AddServer { id, name, ip, accept_textures } => {
+                tokio::task::spawn(Instance::add_server(self.clone(), id, name, ip, accept_textures));
+            },
+            MessageToBackend::EditServer { id, index, name, ip, accept_textures } => {
+                tokio::task::spawn(Instance::edit_server(self.clone(), id, index, name, ip, accept_textures));
+            },
+            MessageToBackend::DeleteServer { id, index } => {
+                tokio::task::spawn(Instance::delete_server(self.clone(), id, index));
             },
             MessageToBackend::ReorderServers { id, from_index, to_index } => {
                 tokio::task::spawn(Instance::reorder_servers(self.clone(), id, from_index, to_index));

@@ -1,8 +1,7 @@
 use std::{
-    collections::HashSet, hash::{DefaultHasher, Hash, Hasher}, io::Read, path::{Path, PathBuf}, sync::Arc, time::{Instant, SystemTime, UNIX_EPOCH}
+    collections::HashSet, hash::{DefaultHasher, Hash, Hasher}, path::{Path, PathBuf}, sync::Arc, time::{Instant, SystemTime, UNIX_EPOCH}
 };
 
-use anyhow::Context;
 use base64::Engine;
 use bridge::{
     instance::{
@@ -309,6 +308,56 @@ impl Instance {
                 worlds: Arc::clone(&worlds)
             });
 
+            // Calculate world folder sizes off the UI thread and push an update when ready.
+            let needs_sizes = worlds.iter().any(|w| w.folder_size_bytes.is_none());
+            if needs_sizes && !worlds.is_empty() {
+                let backend_for_sizes = backend.clone();
+                let saves_for_sizes = saves_path.clone();
+                let paths: Vec<SafePath> = worlds
+                    .iter()
+                    .filter(|w| w.folder_size_bytes.is_none())
+                    .map(|w| w.relative_path.clone())
+                    .collect();
+                tokio::task::spawn_blocking(move || {
+                    let mut computed: Vec<(SafePath, u64)> = Vec::with_capacity(paths.len());
+                    for rel in paths {
+                        let full = rel.to_path(&saves_for_sizes);
+                        if full.is_dir() {
+                            computed.push((rel, crate::worlds::calculate_dir_size(&full)));
+                        }
+                    }
+                    let updated_worlds = {
+                        let mut guard = backend_for_sizes.instance_state.write();
+                        let Some(inst) = guard.instances.get_mut(id) else {
+                            return;
+                        };
+                        let Some(current) = &inst.worlds else {
+                            return;
+                        };
+                        let mut updated = current.to_vec();
+                        let mut changed = false;
+                        for (rel, size) in computed {
+                            if let Some(w) = updated.iter_mut().find(|w| w.relative_path == rel) {
+                                if w.folder_size_bytes != Some(size) {
+                                    w.folder_size_bytes = Some(size);
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if !changed {
+                            return;
+                        }
+                        let arc: Arc<[InstanceWorldSummary]> = updated.into();
+                        inst.worlds = Some(Arc::clone(&arc));
+                        arc
+                    };
+                    backend_for_sizes.send.send(MessageToFrontend::InstanceWorldsUpdated {
+                        id,
+                        worlds: updated_worlds,
+                    });
+                });
+            }
+
             let mut file_watching = backend.file_watching.write();
             for summary in worlds.iter() {
                 let path = summary.path(&saves_path);
@@ -333,14 +382,9 @@ impl Instance {
             return [].into();
         };
 
-        let mut count = 0;
-        let mut summaries = Vec::with_capacity(64);
+        let mut summaries = Vec::new();
 
         for entry in directory {
-            if count >= 64 {
-                break;
-            }
-
             let Ok(entry) = entry else {
                 log::error!("Error reading directory in saves folder: {:?}", entry.unwrap_err());
                 continue;
@@ -358,9 +402,7 @@ impl Instance {
                 continue;
             };
 
-            count += 1;
-
-            match load_world_summary(saves_path, relative_path) {
+            match crate::worlds::load_world_summary(saves_path, relative_path) {
                 Ok(summary) => {
                     summaries.push(summary);
                 },
@@ -379,22 +421,14 @@ impl Instance {
         log::debug!("Loading changed worlds");
         log::trace!("Changed worlds: {:?}", dirty);
 
-        let mut summaries = Vec::with_capacity(64);
-
-        let mut count = 0;
+        let mut summaries = Vec::with_capacity(last.len() + dirty.len());
 
         for path in dirty.iter() {
-            if count >= 64 {
-                break;
-            }
-
             if !path.to_path(folder).is_dir() {
                 continue;
             }
 
-            count += 1;
-
-            match load_world_summary(folder, path.clone()) {
+            match crate::worlds::load_world_summary(folder, path.clone()) {
                 Ok(summary) => {
                     summaries.push(summary);
                 },
@@ -412,10 +446,6 @@ impl Instance {
 
         summaries.sort_by_key(|s| -s.last_played);
 
-        if summaries.len() > 64 {
-            summaries.truncate(64);
-        }
-
         summaries.into()
     }
 
@@ -424,6 +454,294 @@ impl Instance {
         id: InstanceID,
     ) -> Option<Arc<[InstanceServerSummary]>> {
         Self::load_servers_inner(backend, id).await
+    }
+
+    pub async fn refresh_worlds(backend: Arc<BackendState>, id: InstanceID) {
+        {
+            let mut guard = backend.instance_state.write();
+            let Some(instance) = guard.instances.get_mut(id) else {
+                return;
+            };
+            instance.mark_world_dirty(&backend, FolderChanges::all_dirty(), true);
+        }
+    }
+
+    pub async fn rename_world(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        relative_path: SafePath,
+        new_name: Arc<str>,
+    ) {
+        let saves_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot rename a world while the instance is running.");
+                return;
+            }
+            instance.saves_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::worlds::rename_world(&saves_path, &relative_path, &new_name)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                backend.send.send_success("World renamed.");
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_world_dirty(&backend, FolderChanges::all_dirty(), true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error renaming world: {err:?}");
+                backend.send.send_error(format!("Failed to rename world: {err}"));
+            },
+            Err(err) => {
+                log::error!("Rename world task panicked: {err:?}");
+                backend.send.send_error("Failed to rename world.");
+            },
+        }
+    }
+
+    pub async fn delete_world(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        relative_path: SafePath,
+        move_to_trash: bool,
+    ) {
+        let saves_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot delete a world while the instance is running.");
+                return;
+            }
+            instance.saves_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::worlds::delete_world(&saves_path, &relative_path, move_to_trash)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                backend.send.send_success(if move_to_trash {
+                    "World moved to recycle bin / trash."
+                } else {
+                    "World deleted."
+                });
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_world_dirty(&backend, FolderChanges::all_dirty(), true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error deleting world: {err:?}");
+                backend.send.send_error(format!("Failed to delete world: {err}"));
+            },
+            Err(err) => {
+                log::error!("Delete world task panicked: {err:?}");
+                backend.send.send_error("Failed to delete world.");
+            },
+        }
+    }
+
+    pub async fn import_world(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        source: PathBuf,
+    ) {
+        let saves_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot import a world while the instance is running.");
+                return;
+            }
+            instance.saves_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::worlds::import_world(&saves_path, &source)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(folder_name)) => {
+                backend.send.send_success(format!("Imported world as \"{folder_name}\"."));
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_world_dirty(&backend, FolderChanges::all_dirty(), true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error importing world: {err:?}");
+                backend.send.send_error(format!("Failed to import world: {err}"));
+            },
+            Err(err) => {
+                log::error!("Import world task panicked: {err:?}");
+                backend.send.send_error("Failed to import world.");
+            },
+        }
+    }
+
+    pub async fn refresh_servers(backend: Arc<BackendState>, id: InstanceID) {
+        let ips: Vec<Arc<str>> = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            instance
+                .servers
+                .as_ref()
+                .map(|s| s.iter().map(|srv| srv.ip.clone()).collect())
+                .unwrap_or_default()
+        };
+        if !ips.is_empty() {
+            backend.server_list_pinger.clear_cache_for_servers(&ips);
+        }
+        let mut guard = backend.instance_state.write();
+        if let Some(instance) = guard.instances.get_mut(id) {
+            instance.mark_servers_dirty(&backend, true);
+        }
+    }
+
+    pub async fn add_server(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        name: Arc<str>,
+        ip: Arc<str>,
+        accept_textures: Option<bool>,
+    ) {
+        let server_dat_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot add a server while the instance is running.");
+                return;
+            }
+            instance.server_dat_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::servers::add_server(&server_dat_path, &name, &ip, accept_textures)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(_)) => {
+                backend.send.send_success("Server added.");
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_servers_dirty(&backend, true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error adding server: {err:?}");
+                backend.send.send_error(format!("Failed to add server: {err}"));
+            },
+            Err(err) => {
+                log::error!("Add server task panicked: {err:?}");
+                backend.send.send_error("Failed to add server.");
+            },
+        }
+    }
+
+    pub async fn edit_server(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        index: usize,
+        name: Arc<str>,
+        ip: Arc<str>,
+        accept_textures: Option<bool>,
+    ) {
+        let server_dat_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot edit a server while the instance is running.");
+                return;
+            }
+            instance.server_dat_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::servers::edit_server(&server_dat_path, index, &name, &ip, accept_textures)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                backend.send.send_success("Server updated.");
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_servers_dirty(&backend, true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error editing server: {err:?}");
+                backend.send.send_error(format!("Failed to edit server: {err}"));
+            },
+            Err(err) => {
+                log::error!("Edit server task panicked: {err:?}");
+                backend.send.send_error("Failed to edit server.");
+            },
+        }
+    }
+
+    pub async fn delete_server(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        index: usize,
+    ) {
+        let server_dat_path = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot delete a server while the instance is running.");
+                return;
+            }
+            instance.server_dat_path.clone()
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::servers::delete_server(&server_dat_path, index)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                backend.send.send_success("Server deleted.");
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_servers_dirty(&backend, true);
+                }
+            },
+            Ok(Err(err)) => {
+                log::error!("Error deleting server: {err:?}");
+                backend.send.send_error(format!("Failed to delete server: {err}"));
+            },
+            Err(err) => {
+                log::error!("Delete server task panicked: {err:?}");
+                backend.send.send_error("Failed to delete server.");
+            },
+        }
     }
 
     pub async fn reorder_servers(
@@ -437,48 +755,34 @@ impl Instance {
             let Some(instance) = guard.instances.get(id) else {
                 return;
             };
+            if instance.status() != InstanceStatus::NotRunning {
+                backend.send.send_error("Cannot reorder servers while the instance is running.");
+                return;
+            }
             instance.server_dat_path.clone()
         };
 
-        if !server_dat_path.is_file() {
-            backend.send.send_error("server.dat is not a file");
-            return;
-        }
+        let result = tokio::task::spawn_blocking(move || {
+            crate::servers::reorder_servers(&server_dat_path, from_index, to_index)
+        })
+        .await;
 
-        let raw = match std::fs::read(&server_dat_path) {
-            Ok(raw) => raw,
-            Err(err) => {
-                log::error!("Error while reading server.dat: {err:?}");
-                backend.send.send_error("Error while reading server.dat: {err}");
-                return;
+        match result {
+            Ok(Ok(true)) => {
+                let mut guard = backend.instance_state.write();
+                if let Some(instance) = guard.instances.get_mut(id) {
+                    instance.mark_servers_dirty(&backend, true);
+                }
             },
-        };
-        let mut nbt_data = raw.as_slice();
-        let mut result = match nbt::decode::read_named(&mut nbt_data) {
-            Ok(result) => result,
-            Err(err) => {
-                log::error!("Error while decoding server.dat: {err:?}");
-                backend.send.send_error("Error while decoding server.dat: {err}");
-                return;
+            Ok(Ok(false)) => {},
+            Ok(Err(err)) => {
+                log::error!("Error while reordering servers.dat: {err:?}");
+                backend.send.send_error(format!("Error while reordering servers.dat: {err}"));
             },
-        };
-
-        let Some(mut root) = result.as_compound_mut() else {
-            backend.send.send_error("Unable to get root compound");
-            return;
-        };
-        let Some(mut servers) = root.find_list_mut("servers", nbt::TAG_COMPOUND_ID) else {
-            backend.send.send_error("Unable to get servers list");
-            return;
-        };
-
-        if servers.move_index(from_index, to_index) {
-            let bytes = nbt::encode::write_named(&result);
-            if let Err(err) = crate::fs::write_safe(&server_dat_path, &bytes) {
-                log::error!("Error while writing server.dat: {err:?}");
-                backend.send.send_error("Error while writing server.dat: {err}");
-                return;
-            }
+            Err(err) => {
+                log::error!("Reorder servers task panicked: {err:?}");
+                backend.send.send_error("Error while reordering servers.dat.");
+            },
         }
     }
 
@@ -1200,95 +1504,21 @@ fn read_disabled_children_for(
     Some(aux.disabled_children)
 }
 
-fn load_world_summary(folder: &Path, relative_path: SafePath) -> anyhow::Result<InstanceWorldSummary> {
-    let path = relative_path.to_path(folder);
-    let level_dat_path = path.join("level.dat");
-    if !level_dat_path.is_file() {
-        anyhow::bail!("level.dat doesn't exist");
-    }
-
-    let compressed = std::fs::read(&level_dat_path)?;
-
-    let mut decoder = flate2::bufread::GzDecoder::new(compressed.as_slice());
-
-    let mut decompressed = Vec::new();
-    decoder.read_to_end(&mut decompressed)?;
-
-    let mut nbt_data = decompressed.as_slice();
-    let result = nbt::decode::read_named(&mut nbt_data)?;
-
-    let root = result.as_compound().context("Unable to get root compound")?;
-    let data = root.find_compound("Data").context("Unable to get Data")?;
-    let last_played: i64 = data.find_numeric("LastPlayed").context("Unable to get LastPlayed")?;
-    let level_name = data.find_string("LevelName").cloned().unwrap_or_default();
-
-    let folder = path.file_name().context("Unable to get filename")?.to_string_lossy();
-
-    let subtitle = if let Some(date_time) = chrono::DateTime::from_timestamp_millis(last_played) && last_played > 0 {
-        let date_time = date_time.with_timezone(&chrono::Local);
-        format!("{} ({})", folder, date_time.format("%d/%m/%Y %H:%M")).into()
-    } else {
-        format!("{}", folder).into()
-    };
-
-    let title = if level_name.is_empty() {
-        folder.into_owned().into()
-    } else {
-        level_name.into()
-    };
-
-    let icon_path = path.join("icon.png");
-    let icon = if icon_path.is_file() {
-        std::fs::read(icon_path).map(UniqueBytes::from).ok()
-    } else {
-        None
-    };
-
-    Ok(InstanceWorldSummary {
-        title,
-        subtitle,
-        relative_path,
-        last_played,
-        png_icon: icon,
-    })
-}
-
 fn load_servers_summary(server_dat_path: &Path, backend: &Arc<BackendState>, version: Ustr, instance: InstanceID) -> anyhow::Result<Vec<InstanceServerSummary>> {
-    let raw = std::fs::read(server_dat_path)?;
+    let raw_servers = crate::servers::list_raw_servers(server_dat_path)?;
+    let mut summaries = Vec::with_capacity(raw_servers.len());
 
-    let mut nbt_data = raw.as_slice();
-    let result = nbt::decode::read_named(&mut nbt_data)?;
-
-    let root = result.as_compound().context("Unable to get root compound")?;
-    let servers = root.find_list("servers", nbt::TAG_COMPOUND_ID).context("Unable to get servers")?;
-
-    let mut summaries = Vec::with_capacity(servers.len());
-
-    for server in servers.iter() {
-        let server = server.as_compound().unwrap();
-
-        if let Some(hidden) = server.find_byte("hidden")
-            && *hidden != 0
-        {
-            continue;
-        }
-
-        let Some(ip) = server.find_string("ip") else {
-            continue;
+    for server in raw_servers {
+        let ip: Arc<str> = server.ip.as_str().into();
+        let (pinging, status, ping) = if server.hidden {
+            (false, None, None)
+        } else {
+            match ServerListPinger::load_status(backend, ip.clone(), version, instance) {
+                PingResult::Pinging => (true, None, None),
+                PingResult::Loaded { status, ping } => (false, Some(status), ping),
+                PingResult::Error => (false, None, None),
+            }
         };
-
-        let ip: Arc<str> = ip.as_str().into();
-        let result = ServerListPinger::load_status(backend, ip.clone(), version, instance);
-        let (pinging, status, ping) = match result {
-            PingResult::Pinging => (true, None, None),
-            PingResult::Loaded { status, ping } => (false, Some(status), ping),
-            PingResult::Error => (false, None, None),
-        };
-
-        let name: Arc<str> = server
-            .find_string("name")
-            .map(|v| Arc::from(v.as_str()))
-            .unwrap_or_else(|| Arc::from("<unnamed>"));
 
         let mut icon: Option<UniqueBytes> = if let Some(status) = &status
             && let Some(icon) = &status.favicon
@@ -1301,13 +1531,17 @@ fn load_servers_summary(server_dat_path: &Path, backend: &Arc<BackendState>, ver
 
         if icon.is_none() {
             icon = server
-                .find_string("icon")
+                .icon_base64
+                .as_deref()
                 .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).map(UniqueBytes::from).ok());
         }
 
         summaries.push(InstanceServerSummary {
-            name,
+            nbt_index: server.nbt_index,
+            name: Arc::from(server.name),
             ip,
+            hidden: server.hidden,
+            accept_textures: server.accept_textures,
             png_icon: icon,
             pinging,
             status,
