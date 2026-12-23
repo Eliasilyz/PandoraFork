@@ -769,16 +769,25 @@ impl Render for LauncherUI {
             .when(!discord_invite.is_empty(), |this| this.child(discord_button));
         let footer = v_flex().pb_2().px_2().items_center().min_w_full().max_w_full().w_full().child(footer_buttons).child(account_button);
         let sidebar_surface = crate::theme_surfaces::SurfaceTheme::get(cx).sidebar.clone();
+        let use_sidebar_backdrop = crate::theme_surfaces::should_use_backdrop(
+            crate::interface_config::SurfaceKind::Sidebar,
+            cx,
+        );
         let sidebar = v_flex()
             .relative()
             .size_full()
             .min_size_full()
             .max_size_full()
-            .bg(sidebar_surface.bg)
+            .when_else(
+                use_sidebar_backdrop,
+                |this| {
+                    this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                        crate::interface_config::SurfaceKind::Sidebar,
+                    ))
+                },
+                |this| this.bg(sidebar_surface.bg),
+            )
             .text_color(cx.theme().sidebar_foreground)
-            .when(sidebar_surface.blur > 0.5 && crate::background::is_active(cx), |this| {
-                this.child(crate::theme_surfaces::SurfaceBackdrop::new(crate::interface_config::SurfaceKind::Sidebar))
-            })
             .child(header)
             .child(sidebar_pages)
             .child(footer);

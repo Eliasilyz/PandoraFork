@@ -178,7 +178,8 @@ impl Render for SkinsPage {
         let radius = theme.radius;
         let list_active = theme.list_active;
         let list_active_border = theme.list_active_border;
-        let secondary_skeleton = theme.secondary_foreground.opacity(0.5);
+        let secondary_skeleton = theme.secondary_foreground.opacity(0.65);
+        let (disabled_bg, disabled_border, disabled_fg) = crate::theme_surfaces::disabled_button_colors(cx);
 
         if self.pending_apply_cape && let Some((_, cape_url)) = &self.selected_cape {
             let uri: SharedUri = SharedString::new(cape_url.clone()).into();
@@ -218,7 +219,11 @@ impl Render for SkinsPage {
                     .gap_2()
                     .child(Button::new("reset-changes")
                         .label(t::common::reset())
-                        .disabled(true))
+                        .disabled(true)
+                        .bg(disabled_bg)
+                        .border_1()
+                        .border_color(disabled_border)
+                        .text_color(disabled_fg))
                     .child(Button::new("apply-changes")
                         .flex_1()
                         .label(t::common::apply_changes())
@@ -244,6 +249,12 @@ impl Render for SkinsPage {
                             .child(Button::new("reset-changes")
                                 .label(t::common::reset())
                                 .disabled(!can_apply_changes)
+                                .when(!can_apply_changes, |b| {
+                                    b.bg(disabled_bg)
+                                        .border_1()
+                                        .border_color(disabled_border)
+                                        .text_color(disabled_fg)
+                                })
                                 .on_click({
                                     let skin = skin.clone();
                                     let variant = *variant;
@@ -265,6 +276,12 @@ impl Render for SkinsPage {
                                 .label(t::common::apply_changes())
                                 .success()
                                 .disabled(!can_apply_changes)
+                                .when(!can_apply_changes, |b| {
+                                    b.bg(disabled_bg)
+                                        .border_1()
+                                        .border_color(disabled_border)
+                                        .text_color(disabled_fg)
+                                })
                                 .on_click({
                                     let skin = skin.clone();
                                     cx.listener(move |page, _, _, cx| {

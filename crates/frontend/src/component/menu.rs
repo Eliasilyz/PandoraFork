@@ -28,7 +28,8 @@ impl RenderOnce for MenuGroup {
         let title = div()
             .px_2()
             .text_xs()
-            .text_color(cx.theme().sidebar_foreground.opacity(0.7))
+            .font_medium()
+            .text_color(cx.theme().sidebar_foreground.opacity(0.85))
             .child(self.title);
 
         v_flex().gap_0p5().overflow_x_hidden().child(title).children(self.children)

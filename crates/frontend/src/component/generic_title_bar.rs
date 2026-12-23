@@ -21,6 +21,10 @@ impl RenderOnce for TitleBar {
         let state = window.use_keyed_state("title-bar-state", cx, |_, _| TitleBarState::default());
 
         let top_bar = crate::theme_surfaces::SurfaceTheme::get(cx).top_bar.clone();
+        let use_backdrop = crate::theme_surfaces::should_use_backdrop(
+            crate::interface_config::SurfaceKind::TopBar,
+            cx,
+        );
         let base = h_flex()
             .id("bar")
             .relative()
@@ -29,14 +33,17 @@ impl RenderOnce for TitleBar {
             .max_h(rems(3.5625))
             .h(rems(3.5625))
             .p_4()
-            .bg(top_bar.bg)
+            .when_else(
+                use_backdrop,
+                |this| {
+                    this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                        crate::interface_config::SurfaceKind::TopBar,
+                    ))
+                },
+                |this| this.bg(top_bar.bg),
+            )
             .when(top_bar.show_border, |this| {
                 this.border_b_1().border_color(top_bar.border)
-            })
-            .when(top_bar.blur > 0.5 && crate::background::is_active(cx), |this| {
-                this.child(crate::theme_surfaces::SurfaceBackdrop::new(
-                    crate::interface_config::SurfaceKind::TopBar,
-                ))
             })
             .text_xl();
 

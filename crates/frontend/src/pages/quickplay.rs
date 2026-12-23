@@ -232,13 +232,28 @@ impl RenderOnce for Preset {
         let selected = InterfaceConfig::get(cx).quickplay_preset == self.0;
 
         let card_surface = crate::theme_surfaces::SurfaceTheme::get(cx).cards.clone();
-        v_flex().id(id).h_32().w_64()
+        let use_backdrop = crate::theme_surfaces::should_use_backdrop(
+            crate::interface_config::SurfaceKind::Cards,
+            cx,
+        );
+        v_flex().id(id).relative().h_32().w_64()
             .rounded(cx.theme().radius)
-            .bg(card_surface.bg)
+            .when_else(
+                !selected && use_backdrop,
+                |this| {
+                    this.child(
+                        crate::theme_surfaces::SurfaceBackdrop::new(
+                            crate::interface_config::SurfaceKind::Cards,
+                        )
+                        .rounded(cx.theme().radius),
+                    )
+                },
+                |this| this.bg(card_surface.bg),
+            )
             .when(card_surface.show_border, |this| this.border_1())
             .when_else(selected, |this| {
                 this.border_color(cx.theme().success.mix_oklab(transparent_white(), 0.4))
-                    .bg(cx.theme().tokens.success.background.opacity(0.1))
+                    .bg(cx.theme().tokens.success.background.opacity(0.18))
                     .text_color(cx.theme().success)
             }, |this| {
                 this.border_color(card_surface.border)

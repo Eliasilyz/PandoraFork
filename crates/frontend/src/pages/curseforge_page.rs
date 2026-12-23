@@ -4,7 +4,7 @@ use bridge::{install::{ContentDownload, ContentInstall, ContentInstallFile, Inst
 use enumset::EnumSet;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Disableable, Selectable, Sizable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, switch::Switch, v_flex
+    ActiveTheme, Selectable, WindowExt, button::{Button, ButtonGroup, ButtonVariant, ButtonVariants}, checkbox::Checkbox, h_flex, input::{Input, InputEvent, InputState}, notification::NotificationType, scroll::{ScrollableElement, Scrollbar}, skeleton::Skeleton, v_flex
 };
 use rustc_hash::FxHashMap;
 use schema::{content::{ContentInstallReason, ContentSource}, curseforge::{CurseforgeClassId, CurseforgeHit, CurseforgeSearchRequest, CurseforgeSearchResult, CurseforgeSortField}, loader::Loader};
@@ -800,7 +800,7 @@ impl Render for CurseforgeSearchPage {
             .child(top_bar)
             .child(crate::theme_surfaces::style_card(div().size_full(), theme.radius_lg, cx).child(list));
 
-        let disabled_color = cx.theme().button_foreground.opacity(0.5);
+        let disabled_color = cx.theme().button_foreground.opacity(0.8);
         let selection_button = |id: &'static str, selected: bool| -> Button {
             Button::new(id).selected(selected).when(!selected, |b| b.text_color(disabled_color))
         };
@@ -937,55 +937,31 @@ impl Render for CurseforgeSearchPage {
             None
         };
 
-        // CurseForge's mod search response does not contain reliable
-        // client/server environment information, so these filters stay
-        // disabled instead of guessing values client-side.
-        let environment_filters = if filter_project_type == CurseforgeClassId::Mod {
-            let reason = t::instance::content::environment_unavailable_curseforge();
-            Some(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child(t::instance::content::environment()),
-                    )
-                    .child(
-                        Switch::new("filter-client-side")
-                            .small()
-                            .checked(false)
-                            .disabled(true)
-                            .label(t::instance::content::client_side())
-                            .tooltip(reason),
-                    )
-                    .child(
-                        Switch::new("filter-server-side")
-                            .small()
-                            .checked(false)
-                            .disabled(true)
-                            .label(t::instance::content::server_side())
-                            .tooltip(reason),
-                    )
-                    .child(div().text_xs().text_color(theme.muted_foreground).child(reason)),
-            )
-        } else {
-            None
-        };
-
-        let parameters = v_flex()
+        let parameters = div()
             .h_full()
-            .overflow_y_scrollbar()
-            .w_auto()
-            .min_w(px(200.0))
             .p_3()
-            .gap_3()
-            .child(type_button_group)
-            .when_some(loader_button_group, |this, group| this.child(group))
-            .when_some(filter_version_toggle, |this, button| this.child(button))
-            .when_some(environment_filters, |this, filters| this.child(filters))
-            .child(category)
-            .child(sort);
+            .flex_shrink_0()
+            .child(
+                crate::theme_surfaces::style_card(
+                    v_flex().h_full().overflow_hidden(),
+                    theme.radius_lg,
+                    cx,
+                )
+                .child(
+                    v_flex()
+                        .h_full()
+                        .overflow_y_scrollbar()
+                        .w_auto()
+                        .min_w(px(210.0))
+                        .p_3()
+                        .gap_3()
+                        .child(type_button_group)
+                        .when_some(loader_button_group, |this, group| this.child(group))
+                        .when_some(filter_version_toggle, |this, button| this.child(button))
+                        .child(category)
+                        .child(sort),
+                ),
+            );
 
         h_flex().flex_1().min_h_0().size_full().child(parameters).child(content)
     }

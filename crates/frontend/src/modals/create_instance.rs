@@ -315,10 +315,16 @@ impl CreateInstanceModalState {
             .title(t::instance::create())
             .child(content)
             .when(name_is_invalid, |modal| {
+                let (disabled_bg, disabled_border, disabled_fg) =
+                    crate::theme_surfaces::disabled_button_colors(cx);
                 modal.footer(h_flex().gap_2().w_full()
                     .child(Button::new("cancel").flex_1().label(t::common::cancel())
                         .on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(Button::new("ok").flex_1().opacity(0.5).label(t::common::ok())))
+                    .child(Button::new("ok").flex_1().label(t::common::ok())
+                        .bg(disabled_bg)
+                        .border_1()
+                        .border_color(disabled_border)
+                        .text_color(disabled_fg)))
             })
             .when(!name_is_invalid, |modal| {
                 modal.footer(h_flex().gap_2().w_full()

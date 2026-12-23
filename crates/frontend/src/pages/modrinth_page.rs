@@ -888,7 +888,7 @@ impl Render for ModrinthSearchPage {
             .child(top_bar)
             .child(crate::theme_surfaces::style_card(div().size_full(), theme.radius_lg, cx).child(list));
 
-        let disabled_color = cx.theme().button_foreground.opacity(0.5);
+        let disabled_color = cx.theme().button_foreground.opacity(0.8);
         let selection_button = |id: &'static str, selected: bool| -> Button {
             Button::new(id).selected(selected).when(!selected, |b| b.text_color(disabled_color))
         };
@@ -1026,51 +1026,109 @@ impl Render for ModrinthSearchPage {
         };
 
         let environment_filters = if filter_project_type == ModrinthProjectType::Mod {
+            let client_checked = self.filter_client_side;
+            let server_checked = self.filter_server_side;
+            let row_border = theme.border;
+            let row_bg = theme.input_background();
+            let row_hover = theme.secondary_hover.opacity(0.6);
+            let env_row = |id: &'static str, switch_id: &'static str, label: &'static str, checked: bool| {
+                h_flex()
+                    .id(id)
+                    .w_full()
+                    .min_h_8()
+                    .px_2p5()
+                    .py_1p5()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
+                    .rounded(theme.radius)
+                    .border_1()
+                    .border_color(if checked { theme.primary } else { row_border })
+                    .bg(row_bg)
+                    .hover(move |s| s.bg(row_hover))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        Switch::new(switch_id)
+                            .small()
+                            .checked(checked)
+                            .on_click(cx.listener(move |page, next, window, cx| {
+                                cx.stop_propagation();
+                                if switch_id == "filter-client-side" {
+                                    page.set_filter_client_side(*next, window, cx);
+                                } else {
+                                    page.set_filter_server_side(*next, window, cx);
+                                }
+                            })),
+                    )
+                    .on_click(cx.listener(move |page, _, window, cx| {
+                        if switch_id == "filter-client-side" {
+                            page.set_filter_client_side(!client_checked, window, cx);
+                        } else {
+                            page.set_filter_server_side(!server_checked, window, cx);
+                        }
+                    }))
+            };
             Some(
                 v_flex()
-                    .gap_1()
+                    .gap_2()
                     .child(
                         div()
                             .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.muted_foreground)
                             .child(t::instance::content::environment()),
                     )
-                    .child(
-                        Switch::new("filter-client-side")
-                            .small()
-                            .checked(self.filter_client_side)
-                            .label(t::instance::content::client_side())
-                            .on_click(cx.listener(|page, checked, window, cx| {
-                                page.set_filter_client_side(*checked, window, cx);
-                            })),
-                    )
-                    .child(
-                        Switch::new("filter-server-side")
-                            .small()
-                            .checked(self.filter_server_side)
-                            .label(t::instance::content::server_side())
-                            .on_click(cx.listener(|page, checked, window, cx| {
-                                page.set_filter_server_side(*checked, window, cx);
-                            })),
-                    ),
+                    .child(env_row(
+                        "env-row-client-side",
+                        "filter-client-side",
+                        t::instance::content::client_side(),
+                        client_checked,
+                    ))
+                    .child(env_row(
+                        "env-row-server-side",
+                        "filter-server-side",
+                        t::instance::content::server_side(),
+                        server_checked,
+                    )),
             )
         } else {
             None
         };
 
-        let parameters = v_flex()
+        let parameters = div()
             .h_full()
-            .overflow_y_scrollbar()
-            .w_auto()
-            .min_w(px(200.0))
             .p_3()
-            .gap_3()
-            .child(type_button_group)
-            .when_some(loader_button_group, |this, group| this.child(group))
-            .when_some(filter_version_toggle, |this, button| this.child(button))
-            .when_some(environment_filters, |this, filters| this.child(filters))
-            .child(category)
-            .child(sort);
+            .flex_shrink_0()
+            .child(
+                crate::theme_surfaces::style_card(
+                    v_flex().h_full().overflow_hidden(),
+                    theme.radius_lg,
+                    cx,
+                )
+                .child(
+                    v_flex()
+                        .h_full()
+                        .overflow_y_scrollbar()
+                        .w_auto()
+                        .min_w(px(210.0))
+                        .p_3()
+                        .gap_3()
+                        .child(type_button_group)
+                        .when_some(loader_button_group, |this, group| this.child(group))
+                        .when_some(filter_version_toggle, |this, button| this.child(button))
+                        .when_some(environment_filters, |this, filters| this.child(filters))
+                        .child(category)
+                        .child(sort),
+                ),
+            );
 
         h_flex().flex_1().min_h_0().size_full().child(parameters).child(content)
     }

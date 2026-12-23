@@ -401,17 +401,24 @@ impl Render for ModrinthProjectPage {
 
             let gallery = project.gallery.as_deref().filter(|images| !images.is_empty());
             let active_tab = if self.active_tab == 1 && gallery.is_some() { 1 } else { 0 };
-            let tabs_el: AnyElement = TabBar::new("content_tabs").underline()
-                .selected_index(active_tab)
-                .on_click(cx.listener(|this, selected_index: &usize, _window, cx| {
-                    this.active_tab = *selected_index;
-                    cx.notify();
-                }))
-                .child(Tab::new().label(t::instance::content::tabs::description()))
-                .when(gallery.is_some(), |this| {
-                    this.child(Tab::new().label(t::instance::content::tabs::gallery()))
-                })
-                .into_any_element();
+            let tabs_el: AnyElement = crate::theme_surfaces::style_tab_bar(
+                div().w_full().px_2(),
+                Some(cx.theme().radius),
+                cx,
+            )
+            .child(
+                TabBar::new("content_tabs").underline()
+                    .selected_index(active_tab)
+                    .on_click(cx.listener(|this, selected_index: &usize, _window, cx| {
+                        this.active_tab = *selected_index;
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(t::instance::content::tabs::description()))
+                    .when(gallery.is_some(), |this| {
+                        this.child(Tab::new().label(t::instance::content::tabs::gallery()))
+                    }),
+            )
+            .into_any_element();
 
             let body_el: AnyElement = if active_tab == 1 {
                 v_flex()

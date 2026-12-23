@@ -321,11 +321,13 @@ impl Render for InstanceQuickplaySubpage {
                         t::instance::current_session(),
                         current_session.into(),
                         theme,
+                        cx,
                     ))
                     .child(card(
                         t::instance::total_playtime(),
                         total_playtime,
                         theme,
+                        cx,
                     )),
             )
             .child(
@@ -358,19 +360,18 @@ impl Render for InstanceQuickplaySubpage {
     }
 }
 
-fn card(label: impl Into<SharedString>, value: SharedString, theme: &Theme) -> Div {
-    let cards_bg = theme.tiles;
-    v_flex()
-        .gap_1()
-        .px_3()
-        .py_2()
-        .min_w_40()
-        .bg(cards_bg)
-        .border_1()
-        .border_color(theme.border)
-        .rounded(theme.radius)
-        .child(div().text_sm().text_color(theme.muted_foreground).child(label.into()))
-        .child(div().text_lg().child(value))
+fn card(label: impl Into<SharedString>, value: SharedString, theme: &Theme, cx: &App) -> Div {
+    crate::theme_surfaces::style_card(
+        v_flex()
+            .gap_1()
+            .px_3()
+            .py_2()
+            .min_w_40(),
+        theme.radius,
+        cx,
+    )
+    .child(div().text_sm().text_color(theme.muted_foreground).child(label.into()))
+    .child(div().text_lg().child(value))
 }
 
 fn format_playtime(total_secs: u64) -> SharedString {
@@ -564,6 +565,9 @@ impl ListDelegate for WorldsListDelegate {
         let backend_delete = data.backend_handle.clone();
         let row_index = ix.row;
 
+        let (row_bg, row_border) = crate::theme_surfaces::card_row_colors(cx);
+        let disabled_icon_fg = crate::theme_surfaces::disabled_icon_color(cx);
+        let row_radius = theme.radius;
         let actions = h_flex()
             .gap_1()
             .flex_shrink_0()
@@ -586,6 +590,7 @@ impl ListDelegate for WorldsListDelegate {
                     .icon(PandoraIcon::Type)
                     .tooltip("Rename world")
                     .disabled(is_running)
+                    .when(is_running, |b| b.text_color(disabled_icon_fg))
                     .on_click({
                         let world_title = world_title.clone();
                         move |_, window, cx| {
@@ -609,6 +614,7 @@ impl ListDelegate for WorldsListDelegate {
                     .icon(PandoraIcon::Trash2)
                     .tooltip("Delete world")
                     .disabled(is_running)
+                    .when(is_running, |b| b.text_color(disabled_icon_fg))
                     .on_click(move |_, window, cx| {
                         world_dialog::open_delete_world_dialog(
                             id,
@@ -622,12 +628,18 @@ impl ListDelegate for WorldsListDelegate {
                     }),
             );
 
-        let item = ListItem::new(ix).p_1().child(
+        let item = ListItem::new(ix).px_2().py_1().child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap_2()
+                .gap_3()
+                .px_3()
+                .py_2p5()
                 .items_center()
+                .rounded(row_radius)
+                .bg(row_bg)
+                .border_1()
+                .border_color(row_border)
                 .child(
                     Button::new(("world-play", row_index))
                         .success()
@@ -644,7 +656,7 @@ impl ListDelegate for WorldsListDelegate {
                             );
                         }),
                 )
-                .child(icon.size_12().min_w_12().min_h_12().flex_shrink_0())
+                .child(icon.size_12().min_w_12().min_h_12().rounded(row_radius).flex_shrink_0())
                 .child(description)
                 .child(actions),
         );
@@ -752,11 +764,15 @@ impl ListDelegate for ServersListDelegate {
         } else {
             format!("({})", summary.ip).into()
         };
+        let (row_bg, row_border) = crate::theme_surfaces::card_row_colors(cx);
+        let motd_bg = crate::theme_surfaces::motd_backing_color(cx);
+        let disabled_icon_fg = crate::theme_surfaces::disabled_icon_color(cx);
         let theme = cx.theme();
+        let row_radius = theme.radius;
         let description = v_flex()
             .flex_1()
             .min_w_0()
-            .gap_1()
+            .gap_1p5()
             .overflow_hidden()
             .child(
                 h_flex()
@@ -849,18 +865,23 @@ impl ListDelegate for ServersListDelegate {
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .gap_1()
+                        .gap_1p5()
                         .overflow_hidden()
                         .child(
                             div()
                                 .w_full()
                                 .min_w_0()
+                                .px_2()
+                                .py_1()
+                                .rounded(row_radius)
+                                .bg(motd_bg)
                                 .overflow_hidden()
                                 .line_clamp(2)
                                 .text_lg()
                                 .line_height(rems(1.4))
-                                .max_h(rems(2.8))
+                                .max_h(rems(3.3))
                                 .font_family("Minecraft Default")
+                                .text_color(gpui::white())
                                 .child(crate::component::create_styled_text(&status.description, false)),
                         )
                         .when_some(status.version.as_ref(), |this, version| {
@@ -870,7 +891,7 @@ impl ListDelegate for ServersListDelegate {
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
-                                    .line_height(rems(1.15))
+                                    .line_height(rems(1.2))
                                     .text_color(theme.muted_foreground)
                                     .child(SharedString::from(version.name.clone())),
                             )
@@ -884,7 +905,7 @@ impl ListDelegate for ServersListDelegate {
                         .min_w_0()
                         .truncate()
                         .text_sm()
-                        .line_height(rems(1.2))
+                        .line_height(rems(1.25))
                         .text_color(theme.danger)
                         .child(t::instance::quickplay::unable_to_get_status()),
                 )
@@ -902,13 +923,15 @@ impl ListDelegate for ServersListDelegate {
         let backend_edit = data.backend_handle.clone();
         let backend_delete = data.backend_handle.clone();
 
+        let move_up_disabled = !can_reorder || is_running || row_index == 0;
         let move_up = Button::new(("server-up", row_index))
             .compact()
             .small()
             .ghost()
             .icon(PandoraIcon::ArrowUp)
             .tooltip("Move up")
-            .disabled(!can_reorder || is_running || row_index == 0)
+            .disabled(move_up_disabled)
+            .when(move_up_disabled, |b| b.text_color(disabled_icon_fg))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let delegate = this.delegate_mut();
                 if !delegate.can_reorder() || delegate.is_running || row_index == 0 {
@@ -919,13 +942,15 @@ impl ListDelegate for ServersListDelegate {
                 delegate.reorder_servers(from_nbt, to_nbt, cx);
             }));
 
+        let move_down_disabled = !can_reorder || is_running || row_index + 1 >= self.searched.len();
         let move_down = Button::new(("server-down", row_index))
             .compact()
             .small()
             .ghost()
             .icon(PandoraIcon::ArrowDown)
             .tooltip("Move down")
-            .disabled(!can_reorder || is_running || row_index + 1 >= self.searched.len())
+            .disabled(move_down_disabled)
+            .when(move_down_disabled, |b| b.text_color(disabled_icon_fg))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let delegate = this.delegate_mut();
                 if !delegate.can_reorder() || delegate.is_running || row_index + 1 >= delegate.searched.len() {
@@ -943,6 +968,7 @@ impl ListDelegate for ServersListDelegate {
             .icon(PandoraIcon::Settings)
             .tooltip("Edit server")
             .disabled(is_running)
+            .when(is_running, |b| b.text_color(disabled_icon_fg))
             .on_click(move |_, window, cx| {
                 server_dialog::open_edit_server_dialog(
                     id,
@@ -961,6 +987,7 @@ impl ListDelegate for ServersListDelegate {
             .icon(PandoraIcon::Trash2)
             .tooltip("Delete server")
             .disabled(is_running)
+            .when(is_running, |b| b.text_color(disabled_icon_fg))
             .on_click(move |_, window, cx| {
                 server_dialog::open_delete_server_dialog(
                     id,
@@ -973,12 +1000,18 @@ impl ListDelegate for ServersListDelegate {
                 );
             });
 
-        let item = ListItem::new(ix).px_2().py_2().child(
+        let item = ListItem::new(ix).px_2().py_1().child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .gap_2()
+                .gap_3()
+                .px_3()
+                .py_2p5()
                 .items_center()
+                .rounded(row_radius)
+                .bg(row_bg)
+                .border_1()
+                .border_color(row_border)
                 .child(
                     Button::new(("server-play", row_index))
                         .success()
@@ -995,7 +1028,7 @@ impl ListDelegate for ServersListDelegate {
                             );
                         }),
                 )
-                .child(icon.size_12().min_w_12().min_h_12().flex_shrink_0())
+                .child(icon.size_12().min_w_12().min_h_12().rounded(row_radius).flex_shrink_0())
                 .child(description)
                 .child(
                     h_flex()

@@ -192,50 +192,57 @@ impl Render for InstancePage {
         v_flex()
             .size_full()
             .child(
-                TabBar::new("bar")
-                    .prefix(div().w_4())
-                    .selected_index(selected_index)
-                    .underline()
-                    .child(Tab::new().label(t::instance::quickplay()))
-                    .child(Tab::new().label(t::instance::logs::title()))
-                    .child(Tab::new().label(t::instance::content::mods()))
-                    .child(Tab::new().label(t::instance::content::resourcepacks()))
-                    .when(show_shader_tab, |this| {
-                        this.child(Tab::new().label(t::instance::content::shaders()))
-                    })
-                    .child(Tab::new().label(t::settings::title()))
-                    .when(show_live_game_output, |this| {
-                        this.child(Tab::new().label(t::instance::live_game_output()))
-                    })
-                    .on_click(cx.listener(move |_, index, _, cx| {
-                        let page_type = match *index {
-                            0 => InstanceSubpageType::Quickplay,
-                            1 => InstanceSubpageType::Logs,
-                            2 => InstanceSubpageType::Mods,
-                            3 => InstanceSubpageType::ResourcePacks,
-                            4 => if show_shader_tab {
-                                InstanceSubpageType::Shaders
-                            } else {
-                                InstanceSubpageType::Settings
-                            },
-                            5 => {
-                                if show_shader_tab {
-                                    InstanceSubpageType::Settings
-                                } else if show_live_game_output {
-                                    InstanceSubpageType::LiveGameOutput
+                crate::theme_surfaces::style_tab_bar(
+                    div().w_full().flex_shrink_0(),
+                    None,
+                    cx,
+                )
+                .child(
+                    TabBar::new("bar")
+                        .prefix(div().w_4())
+                        .selected_index(selected_index)
+                        .underline()
+                        .child(Tab::new().label(t::instance::quickplay()))
+                        .child(Tab::new().label(t::instance::logs::title()))
+                        .child(Tab::new().label(t::instance::content::mods()))
+                        .child(Tab::new().label(t::instance::content::resourcepacks()))
+                        .when(show_shader_tab, |this| {
+                            this.child(Tab::new().label(t::instance::content::shaders()))
+                        })
+                        .child(Tab::new().label(t::settings::title()))
+                        .when(show_live_game_output, |this| {
+                            this.child(Tab::new().label(t::instance::live_game_output()))
+                        })
+                        .on_click(cx.listener(move |_, index, _, cx| {
+                            let page_type = match *index {
+                                0 => InstanceSubpageType::Quickplay,
+                                1 => InstanceSubpageType::Logs,
+                                2 => InstanceSubpageType::Mods,
+                                3 => InstanceSubpageType::ResourcePacks,
+                                4 => if show_shader_tab {
+                                    InstanceSubpageType::Shaders
                                 } else {
+                                    InstanceSubpageType::Settings
+                                },
+                                5 => {
+                                    if show_shader_tab {
+                                        InstanceSubpageType::Settings
+                                    } else if show_live_game_output {
+                                        InstanceSubpageType::LiveGameOutput
+                                    } else {
+                                        return;
+                                    }
+                                },
+                                6 => {
+                                    InstanceSubpageType::LiveGameOutput
+                                },
+                                _ => {
                                     return;
-                                }
-                            },
-                            6 => {
-                                InstanceSubpageType::LiveGameOutput
-                            },
-                            _ => {
-                                return;
-                            },
-                        };
-                        InterfaceConfig::get_mut(cx).instance_subpage = page_type;
-                    })),
+                                },
+                            };
+                            InterfaceConfig::get_mut(cx).instance_subpage = page_type;
+                        })),
+                ),
             )
             .child(self.subpage.clone().into_any_element())
     }

@@ -193,17 +193,24 @@ impl Render for SettingsRoot {
         };
 
         let sidebar_surface = crate::theme_surfaces::SurfaceTheme::get(cx).sidebar.clone();
+        let use_sidebar_backdrop = crate::theme_surfaces::should_use_backdrop(
+            crate::interface_config::SurfaceKind::Sidebar,
+            cx,
+        );
         let sidebar = v_flex()
             .relative()
             .size_full()
             .p_3()
-            .bg(sidebar_surface.bg)
+            .when_else(
+                use_sidebar_backdrop,
+                |this| {
+                    this.child(crate::theme_surfaces::SurfaceBackdrop::new(
+                        crate::interface_config::SurfaceKind::Sidebar,
+                    ))
+                },
+                |this| this.bg(sidebar_surface.bg),
+            )
             .text_color(cx.theme().sidebar_foreground)
-            .when(sidebar_surface.blur > 0.5 && crate::background::is_active(cx), |this| {
-                this.child(crate::theme_surfaces::SurfaceBackdrop::new(
-                    crate::interface_config::SurfaceKind::Sidebar,
-                ))
-            })
             .when(cfg!(target_os = "macos"), |this| this.pt_8())
             .gap_3()
             .child(Input::new(&self.search_state).prefix(PandoraIcon::Search).w_full())

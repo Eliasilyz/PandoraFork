@@ -1,7 +1,7 @@
 use gpui::{
     AnyElement, App, Bounds, Corners, DevicePixels, Element, ElementId, Global, GlobalElementId,
     Hsla, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels, Size, Style, Styled,
-    Window, point, px, size,
+    Window, fill, point, px, size,
 };
 use gpui_component::{ActiveTheme, Theme, dialog::Dialog};
 
@@ -180,10 +180,12 @@ pub fn apply_to_theme(config: &InterfaceConfig, theme: &mut Theme) -> SurfaceThe
     theme.colors.table = cards.bg;
     theme.colors.table_head = cards.bg;
     theme.colors.table_foot = cards.bg;
+    theme.colors.tab_bar = top_bar.bg;
     theme.tokens.tiles = cards.bg.into();
     theme.tokens.table = cards.bg.into();
     theme.tokens.table_head = cards.bg.into();
     theme.tokens.table_foot = cards.bg.into();
+    theme.tokens.tab_bar = top_bar.bg.into();
     if !cards.show_border {
         theme.colors.table_row_border = Hsla::transparent_black();
     }
@@ -200,6 +202,25 @@ pub fn apply_to_theme(config: &InterfaceConfig, theme: &mut Theme) -> SurfaceThe
     theme.tokens.popover = dropdowns.bg.into();
     theme.colors.list = Hsla::transparent_black();
     theme.tokens.list = Hsla::transparent_black().into();
+
+    // Ensure secondary text stays legible over translucent surfaces in both dark and light modes.
+    let min_muted_alpha = 0.88;
+    if theme.colors.muted_foreground.a < min_muted_alpha {
+        theme.colors.muted_foreground = theme.colors.muted_foreground.alpha(min_muted_alpha);
+    }
+
+    // Ensure switches remain visible against translucent panels in both dark and light modes.
+    if theme.colors.switch.a < 0.85 {
+        theme.colors.switch = theme.colors.switch.alpha(0.85);
+    }
+    if is_dark && theme.colors.switch.l < 0.28 {
+        theme.colors.switch.l = 0.28;
+    } else if !is_dark && theme.colors.switch.l > 0.72 {
+        theme.colors.switch.l = 0.72;
+    }
+    theme.colors.switch_thumb = theme.colors.switch_thumb.alpha(1.0);
+    theme.tokens.switch = theme.colors.switch.into();
+    theme.tokens.switch_thumb = theme.colors.switch_thumb.into();
 
     // `Theme::input_background` mixes `theme.input` with `transparent` at factor 0.3 in dark mode,
     // which reduces alpha by ~30%. Compensate input alpha while keeping borders crisp.
@@ -362,6 +383,11 @@ impl Element for SurfaceBackdrop {
         let Some(frame) = prepaint.take() else {
             return;
         };
+        let Some(surface_theme) = SurfaceTheme::try_get(cx) else {
+            return;
+        };
+        let surface = surface_theme.surface(self.kind).clone();
+        let base_background = surface_theme.base_background;
         let cfg = &InterfaceConfig::get(cx).background;
         let viewport = Bounds {
             origin: point(px(0.0), px(0.0)),
@@ -382,21 +408,149 @@ impl Element for SurfaceBackdrop {
             0,
             false,
         );
+
+        // Composite the background opacity, dim overlay, and surface tint on top of the
+        // blurred frame so blurred surfaces match unblurred surfaces exactly.
+        let bg_opacity = cfg.opacity.clamp(0.05, 1.0);
+        if bg_opacity < 0.999 {
+            window.paint_quad(
+                fill(bounds, base_background.alpha(1.0 - bg_opacity))
+                    .corner_radii(self.corner_radii),
+            );
+        }
+        let dim_strength = cfg.dim_strength.clamp(0.0, 0.9);
+        if dim_strength > 0.005 {
+            window.paint_quad(
+                fill(bounds, rgb_u32_to_hsla(cfg.dim_color).alpha(dim_strength))
+                    .corner_radii(self.corner_radii),
+            );
+        }
+        if surface.bg.a > 0.001 {
+            window.paint_quad(
+                fill(bounds, surface.bg).corner_radii(self.corner_radii),
+            );
+        }
     }
 }
 
-/// Applies customized `cards` surface styling (background, optional border, and shared
+/// Returns whether a surface of the given `kind` should render a `SurfaceBackdrop`
+/// (blurred background frame with composited tint) instead of a plain `.bg(...)` fill.
+pub fn should_use_backdrop(kind: SurfaceKind, cx: &App) -> bool {
+    let Some(surface_theme) = SurfaceTheme::try_get(cx) else {
+        return false;
+    };
+    let surface = surface_theme.surface(kind);
+    surface.blur > 0.5 && background::is_active(cx) && surface.bg.a < 0.995
+}
+
+/// Applies customized surface styling (background, optional border, and shared
 /// blurred backdrop when active) to a `Div` container.
-pub fn style_card(div: gpui::Div, radius: Pixels, cx: &App) -> gpui::Div {
-    let surface = SurfaceTheme::get(cx).cards.clone();
-    let mut styled = div.relative().rounded(radius).bg(surface.bg);
+pub fn style_surface(div: gpui::Div, kind: SurfaceKind, radius: Pixels, cx: &App) -> gpui::Div {
+    let surface = SurfaceTheme::get(cx).surface(kind).clone();
+    let use_backdrop = should_use_backdrop(kind, cx);
+    let mut styled = div.relative().rounded(radius);
+    if use_backdrop {
+        styled = styled.child(SurfaceBackdrop::new(kind).rounded(radius));
+    } else {
+        styled = styled.bg(surface.bg);
+    }
     if surface.show_border {
         styled = styled.border_1().border_color(surface.border);
     } else {
         styled = styled.border_0();
     }
-    if surface.blur > 0.5 && background::is_active(cx) && surface.bg.a < 0.995 {
-        styled = styled.child(SurfaceBackdrop::new(SurfaceKind::Cards).rounded(radius));
+    styled
+}
+
+/// Applies customized `cards` surface styling (background, optional border, and shared
+/// blurred backdrop when active) to a `Div` container.
+pub fn style_card(div: gpui::Div, radius: Pixels, cx: &App) -> gpui::Div {
+    style_surface(div, SurfaceKind::Cards, radius, cx)
+}
+
+/// Returns `(background, border)` colors for elevated list rows inside a card panel
+/// (such as Quickplay servers and worlds rows), derived from the shared theme surface.
+pub fn card_row_colors(cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    let is_dark = theme.is_dark();
+    let surface = &SurfaceTheme::get(cx).cards;
+    // Keep rows clearly separated from both the outer card and busy background images.
+    let min_alpha = if background::is_active(cx) {
+        surface.bg.a.max(0.76)
+    } else {
+        surface.bg.a
+    };
+    let mut bg = surface.bg.alpha(min_alpha.clamp(0.0, 1.0));
+    if is_dark {
+        bg.l = (bg.l + 0.045).clamp(0.06, 0.24);
+    } else {
+        bg.l = (bg.l - 0.035).clamp(0.84, 0.98);
+    }
+    let border = if is_dark {
+        gpui::hsla(0.0, 0.0, 1.0, 0.14)
+    } else {
+        gpui::hsla(0.0, 0.0, 0.0, 0.14)
+    };
+    (bg, border)
+}
+
+/// Returns a subtle backing fill color for high-contrast inline content such as Minecraft
+/// MOTD text over translucent surfaces.
+pub fn motd_backing_color(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if theme.is_dark() {
+        gpui::hsla(0.0, 0.0, 0.0, 0.42)
+    } else {
+        gpui::hsla(0.0, 0.0, 0.08, 0.62)
+    }
+}
+
+/// Returns `(background, border, foreground)` colors for disabled buttons so they remain
+/// legible over both dark and bright custom backgrounds.
+pub fn disabled_button_colors(cx: &App) -> (Hsla, Hsla, Hsla) {
+    let theme = cx.theme();
+    let is_dark = theme.is_dark();
+    let surface = &SurfaceTheme::get(cx).cards;
+    if is_dark {
+        let mut bg = surface.bg;
+        bg.l = (bg.l + 0.08).clamp(0.14, 0.28);
+        bg = bg.alpha(bg.a.max(0.78));
+        let border = gpui::hsla(0.0, 0.0, 1.0, 0.22);
+        let fg = theme.foreground.alpha(0.68);
+        (bg, border, fg)
+    } else {
+        let mut bg = surface.bg;
+        bg.l = (bg.l - 0.08).clamp(0.78, 0.92);
+        bg = bg.alpha(bg.a.max(0.85));
+        let border = gpui::hsla(0.0, 0.0, 0.0, 0.22);
+        let fg = theme.foreground.alpha(0.68);
+        (bg, border, fg)
+    }
+}
+
+/// Returns a legible foreground color for disabled icon buttons.
+pub fn disabled_icon_color(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    theme.foreground.alpha(0.45)
+}
+
+/// Applies a legible surface-backed style to an active `TabBar` container so underline
+/// tab bars match the shared `TopBar` surface color, opacity, border, and optional blur.
+pub fn style_tab_bar(div: gpui::Div, radius: Option<Pixels>, cx: &App) -> gpui::Div {
+    let surface = SurfaceTheme::get(cx).top_bar.clone();
+    let use_backdrop = should_use_backdrop(SurfaceKind::TopBar, cx);
+    let corner = radius.unwrap_or(px(0.0));
+    let mut styled = div.relative();
+    if let Some(r) = radius {
+        styled = styled.rounded(r);
+    }
+    if use_backdrop {
+        styled = styled.child(SurfaceBackdrop::new(SurfaceKind::TopBar).rounded(corner));
+    } else {
+        styled = styled.bg(surface.bg);
+    }
+    if surface.show_border {
+        styled = styled.border_b_1().border_color(surface.border);
     }
     styled
 }
