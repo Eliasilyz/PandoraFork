@@ -286,7 +286,7 @@ impl InstanceList {
                 .min_w_20()
                 .min_h_20()
                 .rounded(cx.theme().radius_lg)
-                .bg(cx.theme().secondary)
+                .bg(crate::theme_surfaces::card_badge_bg(cx))
                 .child(Icon::default().path(icon_path).size_16())
                 .into_any_element()
         };
@@ -331,7 +331,7 @@ impl InstanceList {
 
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let badge_bg = theme.secondary;
+        let badge_bg = crate::theme_surfaces::card_badge_bg(cx);
         let badge_radius = theme.radius;
         let badge = move |label: String| {
             div()

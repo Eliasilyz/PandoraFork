@@ -157,7 +157,7 @@ impl Render for Accounts {
             let hover_bg = if selected {
                 cx.theme().info_hover.opacity(0.3)
             } else {
-                cx.theme().secondary_hover
+                crate::theme_surfaces::card_hover_bg(cx)
             };
 
             let mut shift = false;

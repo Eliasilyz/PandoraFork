@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use gpui::{prelude::*, *};
-use gpui_component::{Selectable, Sizable, button::Button, h_flex, slider::{Slider, SliderEvent, SliderState}, v_flex};
+use gpui_component::{ActiveTheme, Selectable, Sizable, button::Button, h_flex, slider::{Slider, SliderEvent, SliderState}, v_flex};
 use schema::{minecraft_profile::SkinVariant, unique_bytes::UniqueBytes};
 
 use crate::{component::player_model::{self, PlayerModel, PlayerModelState}, icon::PandoraIcon, interface_config::InterfaceConfig};
@@ -243,7 +243,12 @@ impl Render for PlayerModelWidget {
                     }
                 }))
             )
-            .child(v_flex().p_4().w_full()
+            .child(
+                crate::theme_surfaces::style_card(
+                    v_flex().p_4().w_full().gap_1(),
+                    cx.theme().radius_lg,
+                    cx,
+                )
                 .child(h_flex()
                     .w_full()
                     .gap_2()

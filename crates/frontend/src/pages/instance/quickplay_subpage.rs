@@ -765,14 +765,20 @@ impl ListDelegate for ServersListDelegate {
             format!("({})", summary.ip).into()
         };
         let (row_bg, row_border) = crate::theme_surfaces::card_row_colors(cx);
-        let motd_bg = crate::theme_surfaces::motd_backing_color(cx);
         let disabled_icon_fg = crate::theme_surfaces::disabled_icon_color(cx);
         let theme = cx.theme();
         let row_radius = theme.radius;
+        let motd_shadow_color = if theme.is_dark() {
+            gpui::hsla(0.0, 0.0, 0.0, 0.75)
+        } else {
+            gpui::hsla(0.0, 0.0, 0.0, 0.45)
+        };
         let description = v_flex()
             .flex_1()
             .min_w_0()
-            .gap_1p5()
+            .h_full()
+            .justify_center()
+            .gap_1()
             .overflow_hidden()
             .child(
                 h_flex()
@@ -861,28 +867,55 @@ impl ListDelegate for ServersListDelegate {
                     }),
             )
             .when_some(summary.status.as_ref(), |this, status| {
+                let shadow_text = create_motd_shadow_text(&status.description, motd_shadow_color);
                 this.child(
                     v_flex()
                         .w_full()
                         .min_w_0()
-                        .gap_1p5()
+                        .gap_0p5()
                         .overflow_hidden()
                         .child(
                             div()
+                                .relative()
                                 .w_full()
                                 .min_w_0()
-                                .px_2()
-                                .py_1()
-                                .rounded(row_radius)
-                                .bg(motd_bg)
                                 .overflow_hidden()
                                 .line_clamp(2)
+                                .text_ellipsis()
                                 .text_lg()
                                 .line_height(rems(1.4))
-                                .max_h(rems(3.3))
+                                .max_h(rems(2.8))
                                 .font_family("Minecraft Default")
-                                .text_color(gpui::white())
-                                .child(crate::component::create_styled_text(&status.description, false)),
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top(px(1.0))
+                                        .left(px(1.0))
+                                        .right(px(-1.0))
+                                        .overflow_hidden()
+                                        .line_clamp(2)
+                                        .text_ellipsis()
+                                        .text_lg()
+                                        .line_height(rems(1.4))
+                                        .max_h(rems(2.8))
+                                        .font_family("Minecraft Default")
+                                        .text_color(motd_shadow_color)
+                                        .child(shadow_text),
+                                )
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .line_clamp(2)
+                                        .text_ellipsis()
+                                        .text_lg()
+                                        .line_height(rems(1.4))
+                                        .max_h(rems(2.8))
+                                        .font_family("Minecraft Default")
+                                        .child(crate::component::create_styled_text(&status.description, false)),
+                                ),
                         )
                         .when_some(status.version.as_ref(), |this, version| {
                             this.child(
@@ -891,7 +924,7 @@ impl ListDelegate for ServersListDelegate {
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
-                                    .line_height(rems(1.2))
+                                    .line_height(rems(1.15))
                                     .text_color(theme.muted_foreground)
                                     .child(SharedString::from(version.name.clone())),
                             )
@@ -1004,10 +1037,12 @@ impl ListDelegate for ServersListDelegate {
             h_flex()
                 .w_full()
                 .min_w_0()
+                .h(px(108.0))
                 .gap_3()
                 .px_3()
-                .py_2p5()
+                .py_2()
                 .items_center()
+                .overflow_hidden()
                 .rounded(row_radius)
                 .bg(row_bg)
                 .border_1()
@@ -1108,4 +1143,54 @@ impl ServersListDelegate {
         });
         cx.notify();
     }
+}
+
+fn create_motd_shadow_text(
+    text: &schema::text_component::FlatTextComponent,
+    shadow_color: Hsla,
+) -> gpui::StyledText {
+    gpui::StyledText::new(&text.content).with_highlights(text.runs.iter().map(|run| {
+        (
+            run.range.clone(),
+            gpui::HighlightStyle {
+                color: Some(shadow_color),
+                font_weight: run.style.bold.map(|bold| {
+                    if bold {
+                        gpui::FontWeight::BOLD
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    }
+                }),
+                font_style: run.style.italic.map(|italic| {
+                    if italic {
+                        gpui::FontStyle::Normal
+                    } else {
+                        gpui::FontStyle::Italic
+                    }
+                }),
+                background_color: None,
+                underline: run.style.underlined.map(|underline| {
+                    if underline {
+                        gpui::UnderlineStyle::default()
+                    } else {
+                        gpui::UnderlineStyle {
+                            thickness: gpui::px(1.0),
+                            ..Default::default()
+                        }
+                    }
+                }),
+                strikethrough: run.style.strikethrough.map(|strikethrough| {
+                    if strikethrough {
+                        gpui::StrikethroughStyle::default()
+                    } else {
+                        gpui::StrikethroughStyle {
+                            thickness: gpui::px(1.0),
+                            ..Default::default()
+                        }
+                    }
+                }),
+                fade_out: None,
+            },
+        )
+    }))
 }

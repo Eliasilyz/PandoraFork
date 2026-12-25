@@ -221,7 +221,7 @@ impl ChangeSourceDialogState {
         let border = theme.border;
         let selection_bg = theme.selection.alpha(0.18);
         let selection_border = theme.selection;
-        let badge_bg = theme.secondary;
+        let badge_bg = crate::theme_surfaces::card_badge_bg(cx);
 
         let current_source_text = match &self.current_source {
             ContentSource::ModrinthProject { .. } | ContentSource::ModrinthUnknown => {

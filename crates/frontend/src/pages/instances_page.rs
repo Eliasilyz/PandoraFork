@@ -102,7 +102,7 @@ impl Page for InstancesPage {
             .ml(rems(-1.5))
             .px_2()
             .rounded_full()
-            .bg(cx.theme().secondary)
+            .bg(crate::theme_surfaces::card_badge_bg(cx))
             .text_sm()
             .child(instance_count.to_string());
 

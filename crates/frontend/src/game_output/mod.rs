@@ -1082,10 +1082,8 @@ impl Render for GameOutputRoot {
                 cx.notify();
             })));
 
-        let base_bg = crate::theme_surfaces::SurfaceTheme::get(cx).base_background;
         v_flex()
             .size_full()
-            .bg(base_bg)
             .border_12()
             .gap_4()
             .child(bar)

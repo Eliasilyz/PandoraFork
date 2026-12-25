@@ -181,11 +181,13 @@ pub fn apply_to_theme(config: &InterfaceConfig, theme: &mut Theme) -> SurfaceThe
     theme.colors.table_head = cards.bg;
     theme.colors.table_foot = cards.bg;
     theme.colors.tab_bar = top_bar.bg;
+    theme.colors.tab_bar_segmented = top_bar.bg;
     theme.tokens.tiles = cards.bg.into();
     theme.tokens.table = cards.bg.into();
     theme.tokens.table_head = cards.bg.into();
     theme.tokens.table_foot = cards.bg.into();
     theme.tokens.tab_bar = top_bar.bg.into();
+    theme.tokens.tab_bar_segmented = top_bar.bg.into();
     if !cards.show_border {
         theme.colors.table_row_border = Hsla::transparent_black();
     }
@@ -202,6 +204,15 @@ pub fn apply_to_theme(config: &InterfaceConfig, theme: &mut Theme) -> SurfaceThe
     theme.tokens.popover = dropdowns.bg.into();
     theme.colors.list = Hsla::transparent_black();
     theme.tokens.list = Hsla::transparent_black().into();
+
+    if config.background.file_name.is_some() {
+        let hover_alpha = (cards.bg.a * 0.65).clamp(0.18, 0.72);
+        let active_alpha = (cards.bg.a * 0.85).clamp(0.28, 0.82);
+        theme.colors.list_hover = theme.colors.list_hover.alpha(hover_alpha);
+        theme.colors.list_active = theme.colors.list_active.alpha(active_alpha);
+        let sidebar_accent_alpha = sidebar.bg.a.clamp(0.42, 0.90);
+        theme.colors.sidebar_accent = theme.colors.sidebar_accent.alpha(sidebar_accent_alpha);
+    }
 
     // Ensure secondary text stays legible over translucent surfaces in both dark and light modes.
     let min_muted_alpha = 0.88;
@@ -494,15 +505,61 @@ pub fn card_row_colors(cx: &App) -> (Hsla, Hsla) {
     (bg, border)
 }
 
-/// Returns a subtle backing fill color for high-contrast inline content such as Minecraft
-/// MOTD text over translucent surfaces.
-pub fn motd_backing_color(cx: &App) -> Hsla {
+/// Returns a translucent hover background color derived from the shared `cards` surface.
+pub fn card_hover_bg(cx: &App) -> Hsla {
     let theme = cx.theme();
-    if theme.is_dark() {
-        gpui::hsla(0.0, 0.0, 0.0, 0.42)
-    } else {
-        gpui::hsla(0.0, 0.0, 0.08, 0.62)
+    let is_dark = theme.is_dark();
+    let surface = &SurfaceTheme::get(cx).cards;
+    if !background::is_active(cx) {
+        return theme.secondary_hover;
     }
+    let mut bg = surface.bg;
+    if is_dark {
+        bg.l = (bg.l + 0.09).clamp(0.10, 0.34);
+    } else {
+        bg.l = (bg.l - 0.07).clamp(0.76, 0.94);
+    }
+    bg.alpha((surface.bg.a + 0.12).clamp(0.24, 0.88))
+}
+
+/// Returns `(background, border)` colors for selected card items (such as selected skins
+/// and capes), preserving a visible highlight without becoming fully opaque.
+pub fn card_selected_colors(cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    let border = theme.list_active_border;
+    if !background::is_active(cx) {
+        return (theme.list_active, border);
+    }
+    let surface = &SurfaceTheme::get(cx).cards;
+    let alpha = (surface.bg.a + 0.16).clamp(0.32, 0.88);
+    (theme.list_active.alpha(alpha), border)
+}
+
+/// Returns a background color for badges and fallback icon tiles derived from the shared
+/// `cards` surface when a custom background is active, or `theme.secondary` otherwise.
+pub fn card_badge_bg(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if !background::is_active(cx) {
+        return theme.secondary;
+    }
+    let surface = &SurfaceTheme::get(cx).cards;
+    let mut bg = surface.bg;
+    if theme.is_dark() {
+        bg.l = (bg.l + 0.06).clamp(0.08, 0.28);
+    } else {
+        bg.l = (bg.l - 0.05).clamp(0.80, 0.96);
+    }
+    bg.alpha(surface.bg.a.clamp(0.35, 0.92))
+}
+
+/// Returns a translucent skeleton placeholder color derived from the shared theme.
+pub fn card_skeleton_bg(cx: &App) -> Hsla {
+    let theme = cx.theme();
+    if !background::is_active(cx) {
+        return theme.secondary_foreground.opacity(0.65);
+    }
+    let surface = &SurfaceTheme::get(cx).cards;
+    theme.secondary_foreground.alpha((surface.bg.a * 0.45).clamp(0.18, 0.45))
 }
 
 /// Returns `(background, border, foreground)` colors for disabled buttons so they remain

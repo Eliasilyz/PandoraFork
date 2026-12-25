@@ -173,12 +173,10 @@ impl Page for SkinsPage {
 impl Render for SkinsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let secondary = theme.secondary;
-        let secondary_hover = theme.secondary_hover;
         let radius = theme.radius;
-        let list_active = theme.list_active;
-        let list_active_border = theme.list_active_border;
-        let secondary_skeleton = theme.secondary_foreground.opacity(0.65);
+        let card_hover = crate::theme_surfaces::card_hover_bg(cx);
+        let (list_active, list_active_border) = crate::theme_surfaces::card_selected_colors(cx);
+        let secondary_skeleton = crate::theme_surfaces::card_skeleton_bg(cx);
         let (disabled_bg, disabled_border, disabled_fg) = crate::theme_surfaces::disabled_button_colors(cx);
 
         if self.pending_apply_cape && let Some((_, cape_url)) = &self.selected_cape {
@@ -367,27 +365,43 @@ impl Render for SkinsPage {
                             } else {
                                 px(8.0)
                             };
-                            let button = v_flex()
+                            let base_card = if selected {
+                                let surface = crate::theme_surfaces::SurfaceTheme::get(cx).cards.clone();
+                                let use_backdrop = crate::theme_surfaces::should_use_backdrop(
+                                    crate::interface_config::SurfaceKind::Cards,
+                                    cx,
+                                );
+                                v_flex()
+                                    .relative()
+                                    .when(use_backdrop, |this| {
+                                        this.child(
+                                            crate::theme_surfaces::SurfaceBackdrop::new(
+                                                crate::interface_config::SurfaceKind::Cards,
+                                            )
+                                            .rounded(radius),
+                                        )
+                                    })
+                                    .bg(list_active)
+                                    .pt_0()
+                                    .border_1()
+                                    .border_color(if surface.show_border { list_active_border } else { list_active_border.alpha(0.8) })
+                                    .rounded(radius)
+                            } else {
+                                crate::theme_surfaces::style_card(v_flex(), radius, cx)
+                                    .pt_px()
+                                    .hover(move |style| style.bg(card_hover))
+                            };
+
+                            let button = base_card
                                 .gap_1()
                                 .size(px(144.0))
                                 .min_size(px(144.0))
                                 .max_size(px(144.0))
                                 .text_base()
                                 .id(("select-cape", i))
-                                .rounded(radius)
                                 .items_center()
                                 .justify_center()
                                 .p(padding)
-                                .when_else(selected, |this| {
-                                    this.bg(list_active)
-                                        .pt_0()
-                                        .border_1()
-                                        .border_color(list_active_border)
-                                }, |this| {
-                                    this.bg(secondary)
-                                        .pt_px()
-                                        .hover(|style| style.bg(secondary_hover))
-                                })
                                 .when(active, |this| {
                                     this.child(Icon::new(PandoraIcon::Flag).absolute().right(padding).bottom(padding))
                                 })
@@ -639,23 +653,39 @@ impl Render for SkinsPage {
                     ).into_any_element()
                 };
 
-                Some(div()
+                let base_card = if selected {
+                    let surface = crate::theme_surfaces::SurfaceTheme::get(cx).cards.clone();
+                    let use_backdrop = crate::theme_surfaces::should_use_backdrop(
+                        crate::interface_config::SurfaceKind::Cards,
+                        cx,
+                    );
+                    div()
+                        .relative()
+                        .when(use_backdrop, |this| {
+                            this.child(
+                                crate::theme_surfaces::SurfaceBackdrop::new(
+                                    crate::interface_config::SurfaceKind::Cards,
+                                )
+                                .rounded(radius),
+                            )
+                        })
+                        .bg(list_active)
+                        .border_1()
+                        .border_color(if surface.show_border { list_active_border } else { list_active_border.alpha(0.8) })
+                        .rounded(radius)
+                } else {
+                    crate::theme_surfaces::style_card(div(), radius, cx)
+                        .hover(move |style| style.bg(card_hover))
+                };
+
+                Some(base_card
                     .id(("select-skin", i))
-                    .rounded(radius)
                     .text_base()
                     .p(padding)
                     .size(px(144.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when_else(selected, |this| {
-                        this.bg(list_active)
-                            .border_1()
-                            .border_color(list_active_border)
-                    }, |this| {
-                        this.bg(secondary)
-                            .hover(|style| style.bg(secondary_hover))
-                    })
                     .child(skin_child)
                     .when_else(active, |this| {
                         this.child(Icon::new(PandoraIcon::Flag).absolute().right(padding).bottom(padding))
