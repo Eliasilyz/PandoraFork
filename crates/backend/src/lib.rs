@@ -29,6 +29,7 @@ mod mod_source_lookup;
 mod id_slab;
 mod persistent;
 mod quickplay_presets;
+pub mod screenshots;
 mod server_list_pinger;
 pub mod servers;
 mod shortcut;

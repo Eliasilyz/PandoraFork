@@ -10,7 +10,7 @@ use gpui_component::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    entity::{DataEntities, instance::InstanceEntry}, game_output::GameOutputRoot, icon::PandoraIcon, interface_config::InterfaceConfig, pages::{instance::{content_subpage::InstanceContentSubpage, logs_subpage::InstanceLogsSubpage, quickplay_subpage::InstanceQuickplaySubpage, settings_subpage::InstanceSettingsSubpage}, page::Page}, root
+    entity::{DataEntities, instance::InstanceEntry}, game_output::GameOutputRoot, icon::PandoraIcon, interface_config::InterfaceConfig, pages::{instance::{content_subpage::InstanceContentSubpage, logs_subpage::InstanceLogsSubpage, quickplay_subpage::InstanceQuickplaySubpage, screenshots_subpage::InstanceScreenshotsSubpage, settings_subpage::InstanceSettingsSubpage}, page::Page}, root
 };
 
 use super::content_subpage::ContentType;
@@ -185,8 +185,9 @@ impl Render for InstancePage {
             InstanceSubpage::Mods(_) => 2,
             InstanceSubpage::ResourcePacks(_) => 3,
             InstanceSubpage::Shaders(_) => 4,
-            InstanceSubpage::Settings(_) => if show_shader_tab { 5 } else { 4 },
-            InstanceSubpage::LiveGameOutput(_) => if show_shader_tab { 6 } else { 5 },
+            InstanceSubpage::Screenshots(_) => if show_shader_tab { 5 } else { 4 },
+            InstanceSubpage::Settings(_) => if show_shader_tab { 6 } else { 5 },
+            InstanceSubpage::LiveGameOutput(_) => if show_shader_tab { 7 } else { 6 },
         };
 
         v_flex()
@@ -209,6 +210,7 @@ impl Render for InstancePage {
                         .when(show_shader_tab, |this| {
                             this.child(Tab::new().label(t::instance::content::shaders()))
                         })
+                        .child(Tab::new().label(t::instance::screenshots::title()))
                         .child(Tab::new().label(t::settings::title()))
                         .when(show_live_game_output, |this| {
                             this.child(Tab::new().label(t::instance::live_game_output()))
@@ -222,9 +224,14 @@ impl Render for InstancePage {
                                 4 => if show_shader_tab {
                                     InstanceSubpageType::Shaders
                                 } else {
+                                    InstanceSubpageType::Screenshots
+                                },
+                                5 => if show_shader_tab {
+                                    InstanceSubpageType::Screenshots
+                                } else {
                                     InstanceSubpageType::Settings
                                 },
-                                5 => {
+                                6 => {
                                     if show_shader_tab {
                                         InstanceSubpageType::Settings
                                     } else if show_live_game_output {
@@ -233,7 +240,7 @@ impl Render for InstancePage {
                                         return;
                                     }
                                 },
-                                6 => {
+                                7 => {
                                     InstanceSubpageType::LiveGameOutput
                                 },
                                 _ => {
@@ -257,6 +264,7 @@ pub enum InstanceSubpageType {
     Mods,
     ResourcePacks,
     Shaders,
+    Screenshots,
     Settings,
     LiveGameOutput,
 }
@@ -286,6 +294,9 @@ impl InstanceSubpageType {
             InstanceSubpageType::Shaders => InstanceSubpage::Shaders(cx.new(|cx| {
                 InstanceContentSubpage::new(instance, ContentType::Shaders, data, backend_handle, window, cx)
             })),
+            InstanceSubpageType::Screenshots => InstanceSubpage::Screenshots(cx.new(|cx| {
+                InstanceScreenshotsSubpage::new(instance, backend_handle, window, cx)
+            })),
             InstanceSubpageType::Settings => InstanceSubpage::Settings(cx.new(|cx| {
                 InstanceSettingsSubpage::new(instance, data, backend_handle, window, cx)
             })),
@@ -307,6 +318,7 @@ pub enum InstanceSubpage {
     Mods(Entity<InstanceContentSubpage>),
     ResourcePacks(Entity<InstanceContentSubpage>),
     Shaders(Entity<InstanceContentSubpage>),
+    Screenshots(Entity<InstanceScreenshotsSubpage>),
     Settings(Entity<InstanceSettingsSubpage>),
     LiveGameOutput(Entity<GameOutputRoot>),
 }
@@ -319,6 +331,7 @@ impl InstanceSubpage {
             InstanceSubpage::Mods(_) => InstanceSubpageType::Mods,
             InstanceSubpage::ResourcePacks(_) => InstanceSubpageType::ResourcePacks,
             InstanceSubpage::Shaders(_) => InstanceSubpageType::Shaders,
+            InstanceSubpage::Screenshots(_) => InstanceSubpageType::Screenshots,
             InstanceSubpage::Settings(_) => InstanceSubpageType::Settings,
             InstanceSubpage::LiveGameOutput(_) => InstanceSubpageType::LiveGameOutput,
         }
@@ -331,6 +344,7 @@ impl InstanceSubpage {
             Self::Mods(entity) => entity.into_any_element(),
             Self::ResourcePacks(entity) => entity.into_any_element(),
             Self::Shaders(entity) => entity.into_any_element(),
+            Self::Screenshots(entity) => entity.into_any_element(),
             Self::Settings(entity) => entity.into_any_element(),
             Self::LiveGameOutput(entity) => entity.into_any_element(),
         }

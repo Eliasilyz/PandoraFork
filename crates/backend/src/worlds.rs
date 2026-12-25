@@ -203,7 +203,7 @@ pub fn delete_world(saves_path: &Path, relative_path: &SafePath, move_to_trash: 
 }
 
 #[cfg(target_os = "windows")]
-fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::Win32::UI::Shell::{
         FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHFILEOPSTRUCTW,
@@ -244,7 +244,7 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 }
 
 #[cfg(target_os = "macos")]
-fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
     let escaped = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
     let script = format!("tell application \"Finder\" to delete POSIX file \"{escaped}\"");
     let status = std::process::Command::new("/usr/bin/osascript")
@@ -259,7 +259,7 @@ fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
+pub(crate) fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
     let status = std::process::Command::new("gio")
         .arg("trash")
         .arg(path)
@@ -272,7 +272,7 @@ fn move_path_to_trash(path: &Path) -> anyhow::Result<()> {
 }
 
 #[cfg(not(any(windows, unix)))]
-fn move_path_to_trash(_path: &Path) -> anyhow::Result<()> {
+pub(crate) fn move_path_to_trash(_path: &Path) -> anyhow::Result<()> {
     bail!("Moving to trash is not supported on this platform.");
 }
 

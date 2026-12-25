@@ -38,6 +38,7 @@ rand.workspace = true
 relative-path.workspace = true
 parking_lot.workspace = true
 open.workspace = true
+notify.workspace = true
 directories.workspace = true
 log.workspace = true
 strum.workspace = true

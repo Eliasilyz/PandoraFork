@@ -557,6 +557,108 @@ impl Instance {
         }
     }
 
+    pub async fn copy_screenshot_to_clipboard(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        filename: Arc<str>,
+        result_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
+    ) {
+        let screenshots_dir = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                let _ = result_tx.send(Err("Instance not found.".to_string()));
+                return;
+            };
+            instance.dot_minecraft_path.join("screenshots")
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::screenshots::copy_screenshot_to_clipboard(&screenshots_dir, &filename)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                let _ = result_tx.send(Ok(()));
+            },
+            Ok(Err(err)) => {
+                log::error!("Error copying screenshot to clipboard: {err:?}");
+                let _ = result_tx.send(Err(err.to_string()));
+            },
+            Err(err) => {
+                log::error!("Copy screenshot task panicked: {err:?}");
+                let _ = result_tx.send(Err("Failed to copy screenshot.".to_string()));
+            },
+        }
+    }
+
+    pub async fn reveal_screenshot(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        filename: Arc<str>,
+    ) {
+        let screenshots_dir = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                return;
+            };
+            instance.dot_minecraft_path.join("screenshots")
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::screenshots::reveal_screenshot(&screenshots_dir, &filename)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {},
+            Ok(Err(err)) => {
+                log::error!("Error revealing screenshot: {err:?}");
+                backend.send.send_error(format!("Failed to open folder: {err}"));
+            },
+            Err(err) => {
+                log::error!("Reveal screenshot task panicked: {err:?}");
+                backend.send.send_error("Failed to open folder.");
+            },
+        }
+    }
+
+    pub async fn delete_screenshot(
+        backend: Arc<BackendState>,
+        id: InstanceID,
+        filename: Arc<str>,
+        move_to_trash: bool,
+        result_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
+    ) {
+        let screenshots_dir = {
+            let guard = backend.instance_state.read();
+            let Some(instance) = guard.instances.get(id) else {
+                let _ = result_tx.send(Err("Instance not found.".to_string()));
+                return;
+            };
+            instance.dot_minecraft_path.join("screenshots")
+        };
+
+        let result = tokio::task::spawn_blocking(move || {
+            crate::screenshots::delete_screenshot(&screenshots_dir, &filename, move_to_trash)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(())) => {
+                let _ = result_tx.send(Ok(()));
+            },
+            Ok(Err(err)) => {
+                log::error!("Error deleting screenshot: {err:?}");
+                let _ = result_tx.send(Err(err.to_string()));
+            },
+            Err(err) => {
+                log::error!("Delete screenshot task panicked: {err:?}");
+                let _ = result_tx.send(Err("Failed to delete screenshot.".to_string()));
+            },
+        }
+    }
+
     pub async fn import_world(
         backend: Arc<BackendState>,
         id: InstanceID,

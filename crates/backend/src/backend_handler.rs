@@ -92,6 +92,15 @@ impl BackendState {
             MessageToBackend::ImportWorld { id, source } => {
                 tokio::task::spawn(Instance::import_world(self.clone(), id, source));
             },
+            MessageToBackend::CopyScreenshotToClipboard { id, filename, result } => {
+                tokio::task::spawn(Instance::copy_screenshot_to_clipboard(self.clone(), id, filename, result));
+            },
+            MessageToBackend::RevealScreenshot { id, filename } => {
+                tokio::task::spawn(Instance::reveal_screenshot(self.clone(), id, filename));
+            },
+            MessageToBackend::DeleteScreenshot { id, filename, move_to_trash, result } => {
+                tokio::task::spawn(Instance::delete_screenshot(self.clone(), id, filename, move_to_trash, result));
+            },
             MessageToBackend::RequestLoadServers { id } => {
                 tokio::task::spawn(Instance::load_servers(self.clone(), id));
             },

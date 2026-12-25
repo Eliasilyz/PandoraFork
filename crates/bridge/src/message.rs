@@ -181,6 +181,21 @@ pub enum MessageToBackend {
         id: InstanceID,
         source: PathBuf,
     },
+    CopyScreenshotToClipboard {
+        id: InstanceID,
+        filename: Arc<str>,
+        result: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
+    RevealScreenshot {
+        id: InstanceID,
+        filename: Arc<str>,
+    },
+    DeleteScreenshot {
+        id: InstanceID,
+        filename: Arc<str>,
+        move_to_trash: bool,
+        result: tokio::sync::oneshot::Sender<Result<(), String>>,
+    },
     RequestLoadServers {
         id: InstanceID,
     },

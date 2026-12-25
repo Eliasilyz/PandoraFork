@@ -33,6 +33,7 @@ pub mod interface_config;
 pub mod png_render_cache;
 pub mod processor;
 pub mod root;
+pub mod screenshots;
 pub mod settings;
 pub mod skin_renderer;
 pub mod skin_thumbnail_cache;
@@ -98,7 +99,8 @@ pub fn start(
         cx.set_quit_mode(QuitMode::Explicit);
 
         let main_window_hidden = Arc::new(AtomicBool::new(false));
-        background::init(launcher_dir, main_window_hidden.clone(), cx);
+        background::init(launcher_dir.clone(), main_window_hidden.clone(), cx);
+        screenshots::init(launcher_dir, cx);
 
         cx.on_app_quit(|cx| {
             background::shutdown(cx);

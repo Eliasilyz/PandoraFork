@@ -2900,6 +2900,56 @@ sv = "Shaders"
 ru = "Шейдеры"
 fr = "Shaders"
 it = "Shaders"
+[instance.screenshots.title]
+en = "Screenshots"
+[instance.screenshots.search_placeholder]
+en = "Search screenshots..."
+[instance.screenshots.refresh]
+en = "Refresh"
+[instance.screenshots.open_folder]
+en = "Open folder"
+[instance.screenshots.copy]
+en = "Copy"
+[instance.screenshots.copied]
+en = "Screenshot copied to clipboard."
+[instance.screenshots.copy_error]
+en = "Failed to copy screenshot: ${err: String}"
+[instance.screenshots.delete]
+en = "Delete"
+[instance.screenshots.delete_title]
+en = "Delete \"${filename: &str}\"?"
+[instance.screenshots.delete_trash_body]
+en = "Move \"${filename: &str}\" to the system recycle bin / trash?"
+[instance.screenshots.delete_trash_hint]
+en = "You can restore it from the recycle bin / trash if needed."
+[instance.screenshots.delete_permanent_body]
+en = "Warning: Trash is not available on this system. Deleting \"${filename: &str}\" is PERMANENT and cannot be undone!"
+[instance.screenshots.move_to_trash]
+en = "Move to Trash"
+[instance.screenshots.delete_permanently]
+en = "Delete Permanently"
+[instance.screenshots.deleted_trash]
+en = "Screenshot moved to recycle bin / trash."
+[instance.screenshots.deleted_permanent]
+en = "Screenshot deleted."
+[instance.screenshots.delete_error]
+en = "Failed to delete screenshot: ${err: String}"
+[instance.screenshots.empty_title]
+en = "No screenshots yet"
+[instance.screenshots.empty_body]
+en = "Press F2 while playing to capture a screenshot. New screenshots will appear here automatically."
+[instance.screenshots.no_matches]
+en = "No screenshots match your search."
+[instance.screenshots.loading]
+en = "Loading screenshots..."
+[instance.screenshots.invalid_image]
+en = "Unable to preview image"
+[instance.screenshots.previous]
+en = "Previous"
+[instance.screenshots.next]
+en = "Next"
+[instance.screenshots.close]
+en = "Close"
 [instance.content.filename_prefix]
 en = "Filename: "
 tr = "Dosya adı: "
