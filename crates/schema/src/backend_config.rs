@@ -119,14 +119,33 @@ impl ProxyProtocol {
     }
 }
 
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct OptionsSyncConfig {
+    /// Individual `options.txt` keys explicitly excluded from syncing by the user.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "crate::try_deserialize")]
+    pub excluded_keys: BTreeSet<Arc<str>>,
+    /// Individual `options.txt` keys explicitly included even if excluded by default
+    /// (such as machine-specific display/language options).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty", deserialize_with = "crate::try_deserialize")]
+    pub included_keys: BTreeSet<Arc<str>>,
+}
+
+impl OptionsSyncConfig {
+    pub fn is_empty(&self) -> bool {
+        self.excluded_keys.is_empty() && self.included_keys.is_empty()
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct SyncTargets {
     pub files: BTreeSet<Arc<str>>,
     pub folders: BTreeSet<Arc<str>>,
+    #[serde(default, skip_serializing_if = "OptionsSyncConfig::is_empty", deserialize_with = "crate::try_deserialize")]
+    pub options_sync: OptionsSyncConfig,
 }
 
 fn is_default_sync_targets(sync_targets: &SyncTargets) -> bool {
-    sync_targets.files.is_empty() && sync_targets.folders.is_empty()
+    sync_targets.files.is_empty() && sync_targets.folders.is_empty() && sync_targets.options_sync.is_empty()
 }
 
 fn try_deserialize_sync_targets<'de, D>(deserializer: D) -> Result<SyncTargets, D::Error>

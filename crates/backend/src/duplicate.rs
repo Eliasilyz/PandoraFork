@@ -251,6 +251,7 @@ pub async fn duplicate_instance(
 
     match result {
         Ok(()) => {
+            let _ = backend.load_instance_from_path(&dest, false, false);
             tracker.set_finished(ProgressTrackerFinishType::Normal);
         },
         Err(error) => {

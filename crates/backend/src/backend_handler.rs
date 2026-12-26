@@ -141,11 +141,26 @@ impl BackendState {
                 self.create_instance(&name, &version, loader, icon);
             },
             MessageToBackend::DeleteInstance { id } => {
-                if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
-                    let result = std::fs::remove_dir_all(&instance.root_path);
-                    if let Err(err) = result {
-                        self.send.send_error(format!("Unable to delete instance folder: {}", err));
+                let target = {
+                    let instances = self.instance_state.read();
+                    let Some(instance) = instances.instances.get(id) else {
+                        return;
+                    };
+                    if !instance.processes.is_empty() || !instance.closing_processes.is_empty() {
+                        self.send.send_error("Cannot delete instance while it is running");
+                        return;
                     }
+                    (instance.root_path.clone(), instance.dot_minecraft_path.clone())
+                };
+                // Explicitly unlink synced junctions/symlinks before deleting the instance folder
+                // so shared synced data can never be deleted.
+                if let Err(err) = crate::syncing::unlink_all_synced_dirs(&target.1, &self.directories.synced_dir) {
+                    self.send.send_error(format!("Unable to safely unlink synced folders before deleting instance: {}", err));
+                    return;
+                }
+                let result = std::fs::remove_dir_all(&target.0);
+                if let Err(err) = result {
+                    self.send.send_error(format!("Unable to delete instance folder: {}", err));
                 }
             },
             MessageToBackend::DuplicateInstance { id, name, modal_action } => {
@@ -203,6 +218,15 @@ impl BackendState {
                 if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
                     instance.configuration.modify(|configuration| {
                         configuration.disable_file_syncing = disable_file_syncing;
+                    });
+                }
+                self.apply_syncing_to_instance(id);
+            },
+            MessageToBackend::SetInstanceSyncOverrides { id, override_options, override_servers } => {
+                if let Some(instance) = self.instance_state.write().instances.get_mut(id) {
+                    instance.configuration.modify(|configuration| {
+                        configuration.sync_overrides.override_options = override_options;
+                        configuration.sync_overrides.override_servers = override_servers;
                     });
                 }
                 self.apply_syncing_to_instance(id);
@@ -652,6 +676,8 @@ impl BackendState {
 
                 tokio::spawn(async move {
                     this.install_content(content_install, modal_action.clone()).await;
+                    let report = this.apply_syncing_to_all_instances();
+                    this.notify_sync_report_issues(&report);
                     modal_action.set_finished();
                     this.send.send(MessageToFrontend::Refresh);
                 });
@@ -1439,28 +1465,28 @@ impl BackendState {
                 }
             },
             MessageToBackend::SetSyncing { target, is_file, value } => {
-                let mut write = self.config.lock();
+                let options_sync = self.config.lock().get().sync_targets.options_sync.clone();
 
-                let result = if value {
-                    crate::syncing::enable_all(&target, is_file, &mut *self.instance_state.write(), &self.directories)
-                } else {
-                    crate::syncing::disable_all(&target, is_file, &self.directories).map(|_| true)
-                };
-
-                match result {
-                    Ok(success) => {
-                        if !success {
-                            self.send.send_error("Unable to enable syncing");
+                if value {
+                    let report = match crate::syncing::enable_all(&target, is_file, &mut *self.instance_state.write(), &self.directories, &options_sync) {
+                        Ok(report) => report,
+                        Err(error) => {
+                            self.send.send_error(format!("Error while enabling syncing: {error}"));
                             return;
                         }
-                    },
-                    Err(error) => {
-                        self.send.send_error(format!("Error while enabling syncing: {error}"));
+                    };
+                    self.notify_sync_report_issues(&report);
+                    if !is_file && (!report.errors.is_empty() || !report.skipped_conflicts.is_empty()) {
                         return;
-                    },
+                    }
+                } else {
+                    if let Err(error) = crate::syncing::disable_all(&target, is_file, &self.directories) {
+                        self.send.send_error(format!("Error while disabling syncing: {error}"));
+                        return;
+                    }
                 }
 
-                write.modify(|config| {
+                self.config.lock().modify(|config| {
                     let (set, other_set) = if is_file {
                         (&mut config.sync_targets.files, &mut config.sync_targets.folders)
                     } else {
@@ -1474,6 +1500,32 @@ impl BackendState {
                         set.remove(&target);
                     }
                 });
+            },
+            MessageToBackend::SyncAllNow { channel } => {
+                let report = self.apply_syncing_to_all_instances();
+                _ = channel.send(report);
+            },
+            MessageToBackend::RepairSync { channel } => {
+                let report = self.apply_syncing_to_all_instances();
+                _ = channel.send(report);
+            },
+            MessageToBackend::SetOptionKeySync { key, sync } => {
+                self.config.lock().modify(|config| {
+                    let is_default_excluded = crate::syncing::DEFAULT_EXCLUDED_OPTION_KEYS.contains(&key.as_ref());
+                    if sync {
+                        config.sync_targets.options_sync.excluded_keys.remove(&key);
+                        if is_default_excluded {
+                            config.sync_targets.options_sync.included_keys.insert(key);
+                        }
+                    } else {
+                        config.sync_targets.options_sync.included_keys.remove(&key);
+                        if !is_default_excluded {
+                            config.sync_targets.options_sync.excluded_keys.insert(key);
+                        }
+                    }
+                });
+                let report = self.apply_syncing_to_all_instances();
+                self.notify_sync_report_issues(&report);
             },
             MessageToBackend::GetBackendConfiguration { channel } => {
                 _ = channel.send(self.config.lock().get().clone());
@@ -1840,6 +1892,8 @@ impl BackendState {
             },
             MessageToBackend::ImportFromOtherLauncher { launcher, import_job, modal_action } => {
                 crate::launcher_import::import_from_other_launcher(self, launcher, import_job, modal_action).await;
+                let report = self.apply_syncing_to_all_instances();
+                self.notify_sync_report_issues(&report);
             },
             MessageToBackend::GetAccountSkin { account, result } => {
                 let backend = self.clone();

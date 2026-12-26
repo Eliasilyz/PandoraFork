@@ -345,11 +345,15 @@ impl BackendState {
 
         paths_with_time.sort_by_key(|(_, time)| *time);
         for (path, _) in paths_with_time {
-            let instance = self.load_instance_from_path(&path, true, false);
+            let instance = self.load_instance_from_path_inner(&path, true, false, false);
             if instance.is_none() {
                 self.file_watching.write().watch_filesystem(path.into(), WatchTarget::InvalidInstanceDir);
             }
         }
+
+        // Self-healing sync pass on launcher startup after all instances are loaded
+        let report = self.apply_syncing_to_all_instances();
+        self.notify_sync_report_issues(&report);
     }
 
     pub fn remove_instance(&self, id: InstanceID) {
@@ -365,7 +369,11 @@ impl BackendState {
         }
     }
 
-    pub fn load_instance_from_path(&self, path: &Path, mut show_errors: bool, show_success: bool) -> Option<InstanceID> {
+    pub fn load_instance_from_path(&self, path: &Path, show_errors: bool, show_success: bool) -> Option<InstanceID> {
+        self.load_instance_from_path_inner(path, show_errors, show_success, true)
+    }
+
+    fn load_instance_from_path_inner(&self, path: &Path, mut show_errors: bool, show_success: bool, apply_sync: bool) -> Option<InstanceID> {
         let instance = Instance::load_from_folder(&path);
 
         let instance_id = {
@@ -446,6 +454,9 @@ impl BackendState {
         };
 
         self.file_watching.write().watch_filesystem(path.into(), WatchTarget::InstanceDir { id: instance_id });
+        if apply_sync {
+            self.apply_syncing_to_instance(instance_id);
+        }
         Some(instance_id)
     }
 
@@ -618,6 +629,8 @@ impl BackendState {
         drop(instance_state);
         if any_killed {
             self.sync_discord_presence();
+            let report = self.apply_syncing_to_all_instances();
+            self.notify_sync_report_issues(&report);
         }
     }
 
@@ -833,23 +846,91 @@ impl BackendState {
     }
 
     pub async fn prelaunch(self: &Arc<Self>, id: InstanceID, modal_action: &ModalAction) {
-        self.apply_syncing_to_instance(id);
+        let report = self.apply_syncing_to_all_instances();
+        self.notify_sync_report_issues(&report);
         self.prelaunch_setup_mods(id, modal_action).await
     }
 
-    pub fn apply_syncing_to_instance(&self, id: InstanceID) {
+    pub fn apply_syncing_to_all_instances(&self) -> bridge::message::SyncReport {
+        let sync_targets = self.config.lock().get().sync_targets.clone();
         let mut instances = self.instance_state.write();
+        crate::syncing::apply_to_all_instances(&sync_targets, &self.directories, &mut instances)
+    }
 
-        let (disable, path) = if let Some(instance) = instances.instances.get_mut(id) {
-            (instance.configuration.get().disable_file_syncing, instance.dot_minecraft_path.clone())
-        } else {
-            return;
+    pub fn apply_syncing_to_instance(&self, id: InstanceID) {
+        let sync_targets = self.config.lock().get().sync_targets.clone();
+        let report = {
+            let mut instances = self.instance_state.write();
+
+            let (disable, path) = if let Some(instance) = instances.instances.get_mut(id) {
+                (instance.configuration.get().disable_file_syncing, instance.dot_minecraft_path.clone())
+            } else {
+                return;
+            };
+
+            if disable {
+                crate::syncing::apply_to_instance(&SyncTargets::default(), &self.directories, path, &mut instances)
+            } else {
+                crate::syncing::apply_to_instance(&sync_targets, &self.directories, path, &mut instances)
+            }
         };
+        self.notify_sync_report_issues(&report);
+    }
 
-        if disable {
-            crate::syncing::apply_to_instance(&SyncTargets::default(), &self.directories, path, &mut instances);
-        } else {
-            crate::syncing::apply_to_instance(&self.config.lock().get().sync_targets, &self.directories, path, &mut instances);
+    pub fn sync_servers_from_instance(&self, source_dot_minecraft: &std::path::Path) {
+        let sync_targets = self.config.lock().get().sync_targets.clone();
+        let report = {
+            let mut instances = self.instance_state.write();
+            crate::syncing::sync_servers_from_instance(
+                &sync_targets,
+                &self.directories,
+                source_dot_minecraft,
+                &mut instances,
+            )
+        };
+        self.notify_sync_report_issues(&report);
+    }
+
+    pub fn notify_sync_report_issues(&self, report: &bridge::message::SyncReport) {
+        if !report.backed_up_files.is_empty() {
+            let preview = report.backed_up_files.join("\n");
+            log::info!("Sync backed up existing files:\n{}", preview);
+            self.send.send_info(format!(
+                "Backed up existing file(s) before syncing:\n{}",
+                preview
+            ));
+        }
+        if !report.file_fallbacks.is_empty() {
+            let preview = if report.file_fallbacks.len() <= 3 {
+                report.file_fallbacks.join("\n")
+            } else {
+                format!(
+                    "{}\n...and {} more",
+                    report.file_fallbacks[..3].join("\n"),
+                    report.file_fallbacks.len() - 3
+                )
+            };
+            log::info!("Sync used fallback linking:\n{}", preview);
+        }
+        for err in &report.errors {
+            log::warn!("Sync error: {}", err);
+            self.send.send_error(err.to_string());
+        }
+        if !report.skipped_conflicts.is_empty() {
+            let preview = if report.skipped_conflicts.len() <= 3 {
+                report.skipped_conflicts.join("\n")
+            } else {
+                format!(
+                    "{}\n...and {} more",
+                    report.skipped_conflicts[..3].join("\n"),
+                    report.skipped_conflicts.len() - 3
+                )
+            };
+            log::warn!("Sync skipped conflicting items:\n{}", preview);
+            self.send.send_warning(format!(
+                "Some existing files/folders were skipped to protect your data:\n{}",
+                preview
+            ));
         }
     }
 

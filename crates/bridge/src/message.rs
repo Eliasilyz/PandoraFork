@@ -342,6 +342,21 @@ pub enum MessageToBackend {
         is_file: bool,
         value: bool,
     },
+    SyncAllNow {
+        channel: tokio::sync::oneshot::Sender<SyncReport>,
+    },
+    RepairSync {
+        channel: tokio::sync::oneshot::Sender<SyncReport>,
+    },
+    SetOptionKeySync {
+        key: Arc<str>,
+        sync: bool,
+    },
+    SetInstanceSyncOverrides {
+        id: InstanceID,
+        override_options: bool,
+        override_servers: bool,
+    },
     CleanupOldLogFiles {
         instance: InstanceID,
     },
@@ -512,6 +527,29 @@ pub struct LogFiles {
     pub total_gzipped_size: usize,
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct SyncReport {
+    pub linked_folders: usize,
+    pub synced_files: usize,
+    pub merged_options: usize,
+    pub merged_servers: usize,
+    pub unlinked_folders: usize,
+    pub unlinked_files: usize,
+    pub backed_up_files: Vec<Arc<str>>,
+    pub file_fallbacks: Vec<Arc<str>>,
+    pub skipped_conflicts: Vec<Arc<str>>,
+    pub skipped_running: Vec<Arc<str>>,
+    pub errors: Vec<Arc<str>>,
+    pub per_target_results: Vec<Arc<str>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncInstanceStatus {
+    pub name: Arc<str>,
+    pub status: Arc<str>,
+    pub reason: Option<Arc<str>>,
+}
+
 #[derive(Debug)]
 pub struct SyncTargetState {
     pub enabled: bool,
@@ -519,6 +557,10 @@ pub struct SyncTargetState {
     pub sync_count: usize,
     pub cannot_sync_count: usize,
     pub cannot_sync_instances: Vec<Arc<str>>,
+    pub cannot_sync_reasons: Vec<(Arc<str>, Arc<str>)>,
+    pub not_synced_instances: Vec<Arc<str>>,
+    pub mechanism: Arc<str>,
+    pub instance_statuses: Vec<SyncInstanceStatus>,
 }
 
 #[derive(Debug)]
@@ -526,6 +568,8 @@ pub struct SyncState {
     pub sync_folder: Arc<Path>,
     pub targets: BTreeMap<Arc<str>, SyncTargetState>,
     pub total_count: usize,
+    /// `(key, currently_synced, excluded_by_default)`
+    pub options_keys: Vec<(Arc<str>, bool, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

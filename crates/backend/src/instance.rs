@@ -748,9 +748,17 @@ impl Instance {
         match result {
             Ok(Ok(_)) => {
                 backend.send.send_success("Server added.");
-                let mut guard = backend.instance_state.write();
-                if let Some(instance) = guard.instances.get_mut(id) {
-                    instance.mark_servers_dirty(&backend, true);
+                let dot_mc = {
+                    let mut guard = backend.instance_state.write();
+                    if let Some(instance) = guard.instances.get_mut(id) {
+                        instance.mark_servers_dirty(&backend, true);
+                        Some(instance.dot_minecraft_path.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(dot_mc) = dot_mc {
+                    backend.sync_servers_from_instance(&dot_mc);
                 }
             },
             Ok(Err(err)) => {
@@ -792,9 +800,17 @@ impl Instance {
         match result {
             Ok(Ok(())) => {
                 backend.send.send_success("Server updated.");
-                let mut guard = backend.instance_state.write();
-                if let Some(instance) = guard.instances.get_mut(id) {
-                    instance.mark_servers_dirty(&backend, true);
+                let dot_mc = {
+                    let mut guard = backend.instance_state.write();
+                    if let Some(instance) = guard.instances.get_mut(id) {
+                        instance.mark_servers_dirty(&backend, true);
+                        Some(instance.dot_minecraft_path.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(dot_mc) = dot_mc {
+                    backend.sync_servers_from_instance(&dot_mc);
                 }
             },
             Ok(Err(err)) => {
@@ -833,9 +849,17 @@ impl Instance {
         match result {
             Ok(Ok(())) => {
                 backend.send.send_success("Server deleted.");
-                let mut guard = backend.instance_state.write();
-                if let Some(instance) = guard.instances.get_mut(id) {
-                    instance.mark_servers_dirty(&backend, true);
+                let dot_mc = {
+                    let mut guard = backend.instance_state.write();
+                    if let Some(instance) = guard.instances.get_mut(id) {
+                        instance.mark_servers_dirty(&backend, true);
+                        Some(instance.dot_minecraft_path.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(dot_mc) = dot_mc {
+                    backend.sync_servers_from_instance(&dot_mc);
                 }
             },
             Ok(Err(err)) => {
@@ -874,9 +898,17 @@ impl Instance {
 
         match result {
             Ok(Ok(true)) => {
-                let mut guard = backend.instance_state.write();
-                if let Some(instance) = guard.instances.get_mut(id) {
-                    instance.mark_servers_dirty(&backend, true);
+                let dot_mc = {
+                    let mut guard = backend.instance_state.write();
+                    if let Some(instance) = guard.instances.get_mut(id) {
+                        instance.mark_servers_dirty(&backend, true);
+                        Some(instance.dot_minecraft_path.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(dot_mc) = dot_mc {
+                    backend.sync_servers_from_instance(&dot_mc);
                 }
             },
             Ok(Ok(false)) => {},

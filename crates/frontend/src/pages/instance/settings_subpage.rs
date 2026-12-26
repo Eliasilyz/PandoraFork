@@ -39,6 +39,8 @@ pub struct InstanceSettingsSubpage {
     loader_version_latest_string: &'static str,
     update_channel_select_state: Entity<SelectState<NamedDropdown<UpdateChannel>>>,
     disable_file_syncing: bool,
+    override_options: bool,
+    override_servers: bool,
     sandbox_available: bool,
     sandbox: bool,
 
@@ -98,6 +100,8 @@ impl InstanceSettingsSubpage {
         let update_channel = entry.configuration.update_channel;
         let account = entry.configuration.preferred_account;
         let disable_file_syncing = entry.configuration.disable_file_syncing;
+        let override_options = entry.configuration.sync_overrides.override_options;
+        let override_servers = entry.configuration.sync_overrides.override_servers;
         let sandbox = entry.configuration.sandbox;
 
         let sandbox_available = if cfg!(target_os = "linux") {
@@ -236,6 +240,8 @@ impl InstanceSettingsSubpage {
             loader_version_latest_string,
             update_channel_select_state,
             disable_file_syncing,
+            override_options,
+            override_servers,
             sandbox_available,
             sandbox,
             memory_override_enabled: memory.enabled,
@@ -884,13 +890,33 @@ impl Render for InstanceSettingsSubpage {
             ))
             .child(crate::labelled(
                 t::instance::sync::label(),
-                Checkbox::new("syncing").label(t::instance::sync::disable_syncing()).checked(self.disable_file_syncing).on_click(cx.listener(|page, value, _, _| {
-                    page.disable_file_syncing = *value;
-                    page.backend_handle.send(MessageToBackend::SetInstanceDisableFileSyncing {
-                        id: page.instance_id,
-                        disable_file_syncing: *value
-                    });
-                }))
+                v_flex()
+                    .gap_2()
+                    .child(Checkbox::new("syncing").label(t::instance::sync::disable_syncing()).checked(self.disable_file_syncing).on_click(cx.listener(|page, value, _, _| {
+                        page.disable_file_syncing = *value;
+                        page.backend_handle.send(MessageToBackend::SetInstanceDisableFileSyncing {
+                            id: page.instance_id,
+                            disable_file_syncing: *value
+                        });
+                    })))
+                    .when(!self.disable_file_syncing, |this| {
+                        this.child(Checkbox::new("override_options").label("Keep this instance's own game options (options.txt)").checked(self.override_options).on_click(cx.listener(|page, value, _, _| {
+                            page.override_options = *value;
+                            page.backend_handle.send(MessageToBackend::SetInstanceSyncOverrides {
+                                id: page.instance_id,
+                                override_options: page.override_options,
+                                override_servers: page.override_servers,
+                            });
+                        })))
+                        .child(Checkbox::new("override_servers").label("Keep this instance's own server list (servers.dat)").checked(self.override_servers).on_click(cx.listener(|page, value, _, _| {
+                            page.override_servers = *value;
+                            page.backend_handle.send(MessageToBackend::SetInstanceSyncOverrides {
+                                id: page.instance_id,
+                                override_options: page.override_options,
+                                override_servers: page.override_servers,
+                            });
+                        })))
+                    })
             ))
             .child(crate::labelled(
                 t::instance::security::label(),
