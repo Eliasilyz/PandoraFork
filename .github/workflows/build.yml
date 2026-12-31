@@ -2,10 +2,12 @@ name: build
 on:
   pull_request:
   push:
-    branches:
-      - "**"
-    tags-ignore:
-      - "**"
+    branches-ignore:
+      - master
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -45,10 +47,11 @@ jobs:
         if: contains(matrix.platform.os, 'ubuntu')
 
       - name: Install mold linker
+        if: runner.os == 'Linux'
         uses: rui314/setup-mold@v1
 
       - name: Run build command
-        run: cargo build --release --frozen --target ${{ matrix.platform.target }}
+        run: cargo build --release --locked --target ${{ matrix.platform.target }}
 
       - name: Install cargo-packager
         shell: bash
