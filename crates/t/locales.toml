@@ -4662,6 +4662,22 @@ en = "Show icons on the sidebar next to the text"
 en = "Show quickplay page"
 [settings.appearance.sidebar.show_quickplay_page_desc]
 en = "Show the quickplay page in the sidebar"
+[settings.appearance.sidebar.show_recent_instances]
+en = "Show recent instances"
+[settings.appearance.sidebar.show_recent_instances_desc]
+en = "Show recently played instances in the sidebar"
+[settings.appearance.sidebar.show_instances_list]
+en = "Show instances list"
+[settings.appearance.sidebar.show_instances_list_desc]
+en = "Show a list of instances directly in the sidebar"
+[settings.appearance.sidebar.instances_mode]
+en = "Sidebar instances filter"
+[settings.appearance.sidebar.instances_mode_desc]
+en = "Choose whether the sidebar instances list shows all instances or favorites only"
+[settings.appearance.sidebar.instances_mode_all]
+en = "All instances"
+[settings.appearance.sidebar.instances_mode_favorites]
+en = "Favorites only"
 
 [settings.appearance.background]
 en = "Background"

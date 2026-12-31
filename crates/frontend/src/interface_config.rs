@@ -49,6 +49,14 @@ pub struct InterfaceConfig {
     pub show_sidebar_icons: bool,
     #[serde(default = "schema::default_true", deserialize_with = "schema::try_deserialize")]
     pub show_quickplay_page: bool,
+    #[serde(default = "schema::default_true", deserialize_with = "schema::try_deserialize")]
+    pub show_sidebar_recent_instances: bool,
+    #[serde(default, deserialize_with = "schema::try_deserialize")]
+    pub show_sidebar_instances: bool,
+    #[serde(default, deserialize_with = "schema::try_deserialize")]
+    pub sidebar_instances_mode: SidebarInstancesMode,
+    #[serde(default, deserialize_with = "schema::try_deserialize")]
+    pub favorite_instances: FxHashSet<SharedString>,
 
     // Instance management
     #[serde(default, deserialize_with = "schema::try_deserialize")]
@@ -545,6 +553,10 @@ impl Default for InterfaceConfig {
             sidebar_width: Default::default(),
             show_sidebar_icons: true,
             show_quickplay_page: true,
+            show_sidebar_recent_instances: true,
+            show_sidebar_instances: false,
+            sidebar_instances_mode: SidebarInstancesMode::default(),
+            favorite_instances: Default::default(),
             quick_delete_mods: Default::default(),
             quick_delete_instance: Default::default(),
             preferred_add_content_source: Default::default(),
@@ -576,6 +588,23 @@ impl Default for InterfaceConfig {
             player_model_zoom: default_zoom(),
             quickplay_preset: QuickplayPreset::Vanilla,
             quickplay_minecraft_version: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, strum::EnumIter)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarInstancesMode {
+    #[default]
+    All,
+    FavoritesOnly,
+}
+
+impl SidebarInstancesMode {
+    pub fn name(self) -> DropdownName {
+        match self {
+            SidebarInstancesMode::All => DropdownName::translated(t::settings::appearance::sidebar::instances_mode_all),
+            SidebarInstancesMode::FavoritesOnly => DropdownName::translated(t::settings::appearance::sidebar::instances_mode_favorites),
         }
     }
 }

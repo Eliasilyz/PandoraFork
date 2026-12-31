@@ -21,7 +21,7 @@ use crate::{
     },
     entity::DataEntities,
     icon::PandoraIcon,
-    interface_config::{BackgroundFitMode, InterfaceConfig, SurfaceKind},
+    interface_config::{BackgroundFitMode, InterfaceConfig, SidebarInstancesMode, SurfaceKind},
     settings::{SettingGroup, SettingItem, SettingItemWidget, SettingPage},
     theme_surfaces::{SurfaceTheme, hsla_to_rgb_u32, rgb_u32_to_hsla},
 };
@@ -552,6 +552,30 @@ pub(super) fn create_page(data: &DataEntities, window: &mut Window, cx: &mut App
                         ),
                         ..Default::default()
                     },
+                    SettingItem {
+                        title: t::settings::appearance::sidebar::show_recent_instances,
+                        description: t::settings::appearance::sidebar::show_recent_instances_desc,
+                        widget: SettingItemWidget::Switch(
+                            |cfg| cfg.show_sidebar_recent_instances,
+                            |cfg, val| cfg.show_sidebar_recent_instances = val,
+                        ),
+                        ..Default::default()
+                    },
+                    SettingItem {
+                        title: t::settings::appearance::sidebar::show_instances_list,
+                        description: t::settings::appearance::sidebar::show_instances_list_desc,
+                        widget: SettingItemWidget::Switch(
+                            |cfg| cfg.show_sidebar_instances,
+                            |cfg, val| cfg.show_sidebar_instances = val,
+                        ),
+                        ..Default::default()
+                    },
+                    SettingItem {
+                        title: t::settings::appearance::sidebar::instances_mode,
+                        description: t::settings::appearance::sidebar::instances_mode_desc,
+                        widget: create_sidebar_instances_mode_dropdown(window, cx),
+                        ..Default::default()
+                    },
                 ]
                 .into(),
                 searched_items: None,
@@ -1036,5 +1060,40 @@ fn create_font_dropdown(window: &mut Window, cx: &mut App) -> SettingItemWidget 
 
     SettingItemWidget::Any(Rc::new(move |_, _| {
         Select::new(&dropdown).menu_width(px(200.0)).into_any_element()
+    }))
+}
+
+fn create_sidebar_instances_mode_dropdown(window: &mut Window, cx: &mut App) -> SettingItemWidget {
+    let items: Vec<_> = SidebarInstancesMode::iter()
+        .map(|mode| NamedDropdownItem {
+            name: mode.name(),
+            item: mode,
+        })
+        .collect();
+    let current = InterfaceConfig::get(cx).sidebar_instances_mode;
+    let row = items.iter().position(|v| v.item == current).unwrap_or(0);
+    let dropdown = cx.new(|cx| {
+        SelectState::new(
+            NamedDropdown::new(items),
+            Some(IndexPath::new(row)),
+            window,
+            cx,
+        )
+    });
+
+    cx.subscribe(
+        &dropdown,
+        |_, event: &SelectEvent<NamedDropdown<SidebarInstancesMode>>, cx| {
+            let SelectEvent::Confirm(Some(mode)) = event else {
+                return;
+            };
+            InterfaceConfig::get_mut(cx).sidebar_instances_mode = *mode;
+            cx.refresh_windows();
+        },
+    )
+    .detach();
+
+    SettingItemWidget::Any(Rc::new(move |_, _| {
+        Select::new(&dropdown).w(px(200.0)).into_any_element()
     }))
 }

@@ -314,8 +314,31 @@ impl InstanceList {
             .dropdown_menu_with_anchor(Anchor::TopRight, {
                 let instance = item.clone();
                 let data = self.data.clone();
-                move |this, _window, _cx| {
+                move |this, _window, cx| {
+                    let is_favorite = InterfaceConfig::get(cx)
+                        .favorite_instances
+                        .contains(&instance.name);
+                    let fav_label = if is_favorite {
+                        "Remove from Favorites"
+                    } else {
+                        "Add to Favorites"
+                    };
+                    let fav_icon = if is_favorite {
+                        PandoraIcon::StarOff
+                    } else {
+                        PandoraIcon::Star
+                    };
                     this
+                        .item(PopupMenuItem::new(fav_label).icon(fav_icon).on_click({
+                            let instance_name = instance.name.clone();
+                            move |_, _, cx| {
+                                let favs = &mut InterfaceConfig::get_mut(cx).favorite_instances;
+                                if !favs.remove(&instance_name) {
+                                    favs.insert(instance_name.clone());
+                                }
+                                cx.refresh_windows();
+                            }
+                        }))
                         .item(PopupMenuItem::new("Move to Group").on_click({
                             let instance_id = instance.id;
                             let instance_name = instance.name.clone();
