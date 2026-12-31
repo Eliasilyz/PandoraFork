@@ -6,12 +6,12 @@ use rustc_hash::FxHashMap;
 use schema::{minecraft_profile::SkinVariant, unique_bytes::UniqueBytes};
 
 const THUMB_YAW: f64 = 22.5;
-const THUMB_PITCH: f64 = -8.0;
-const THUMB_ANIMATION: f64 = 3.0/16.0;
-const THUMB_Y_OFFSET: f64 = 6.0;
-const THUMB_ZOOM: f64 = 1.4;
-pub const THUMB_WIDTH: u32 = 128;
-pub const THUMB_HEIGHT: u32 = 128;
+const THUMB_PITCH: f64 = 10.5;
+const THUMB_ANIMATION: f64 = 1.0 / 16.0;
+const THUMB_Y_OFFSET: f64 = 0.0;
+const THUMB_ZOOM: f64 = 1.0;
+pub const THUMB_WIDTH: u32 = 160;
+pub const THUMB_HEIGHT: u32 = 272;
 
 const MAX_CACHE_SIZE: usize = 256;
 

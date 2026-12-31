@@ -1,10 +1,20 @@
 use std::time::Instant;
 
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, Selectable, Sizable, button::Button, h_flex, slider::{Slider, SliderEvent, SliderState}, v_flex};
+use gpui_component::{
+    ActiveTheme, Selectable, Sizable,
+    button::Button,
+    h_flex,
+    slider::{Slider, SliderEvent, SliderState},
+    v_flex,
+};
 use schema::{minecraft_profile::SkinVariant, unique_bytes::UniqueBytes};
 
-use crate::{component::player_model::{self, PlayerModel, PlayerModelState}, icon::PandoraIcon, interface_config::InterfaceConfig};
+use crate::{
+    component::player_model::{self, PlayerModel, PlayerModelState},
+    icon::PandoraIcon,
+    interface_config::InterfaceConfig,
+};
 
 pub struct PlayerModelWidget {
     player_model_state: Entity<PlayerModelState>,
@@ -23,20 +33,34 @@ pub struct PlayerModelWidget {
 impl PlayerModelWidget {
     pub fn new(cx: &mut Context<Self>, skin: UniqueBytes) -> Self {
         let yaw_slider_state = cx.new(|_| {
-            SliderState::new().min(-180.0).max(180.0).default_value(player_model::DEFAULT_YAW as f32)
+            SliderState::new()
+                .min(-180.0)
+                .max(180.0)
+                .default_value(player_model::DEFAULT_YAW as f32)
         });
         let pitch_slider_state = cx.new(|_| {
-            SliderState::new().min(-90.0).max(90.0).default_value(player_model::DEFAULT_PITCH as f32)
+            SliderState::new()
+                .min(-90.0)
+                .max(90.0)
+                .default_value(player_model::DEFAULT_PITCH as f32)
         });
         let animation_slider_state = cx.new(|_| {
-            SliderState::new().min(0.0).max(1.0).step(1.0/800.0).default_value(player_model::DEFAULT_ANIMATION as f32)
+            SliderState::new()
+                .min(0.0)
+                .max(1.0)
+                .step(1.0 / 800.0)
+                .default_value(player_model::DEFAULT_ANIMATION as f32)
         });
 
-        let variant = crate::skin_renderer::determine_skin_variant(&skin).unwrap_or(SkinVariant::Classic);
+        let variant =
+            crate::skin_renderer::determine_skin_variant(&skin).unwrap_or(SkinVariant::Classic);
 
-        cx.subscribe(&yaw_slider_state, Self::on_yaw_changed).detach();
-        cx.subscribe(&pitch_slider_state, Self::on_pitch_changed).detach();
-        cx.subscribe(&animation_slider_state, Self::on_animation_changed).detach();
+        cx.subscribe(&yaw_slider_state, Self::on_yaw_changed)
+            .detach();
+        cx.subscribe(&pitch_slider_state, Self::on_pitch_changed)
+            .detach();
+        cx.subscribe(&animation_slider_state, Self::on_animation_changed)
+            .detach();
 
         Self {
             player_model_state: PlayerModelState::new(cx, skin, variant),
@@ -73,7 +97,13 @@ impl PlayerModelWidget {
         self.variant
     }
 
-    pub fn set_skin_and_cape(&mut self, cx: &mut App, skin: UniqueBytes, variant: SkinVariant, cape: Option<UniqueBytes>) {
+    pub fn set_skin_and_cape(
+        &mut self,
+        cx: &mut App,
+        skin: UniqueBytes,
+        variant: SkinVariant,
+        cape: Option<UniqueBytes>,
+    ) {
         self.variant = variant;
         let mut state = self.player_model_state.as_mut(cx);
         state.skin = skin;
@@ -81,7 +111,59 @@ impl PlayerModelWidget {
         state.cape = cape;
     }
 
-    fn on_yaw_changed(&mut self, _: Entity<SliderState>, event: &SliderEvent, cx: &mut Context<Self>) {
+    pub fn yaw_pitch(&self, cx: &App) -> (f64, f64) {
+        let state = self.player_model_state.read(cx);
+        (state.yaw, state.pitch)
+    }
+
+    pub fn yaw_slider_state(&self) -> &Entity<SliderState> {
+        &self.yaw_slider_state
+    }
+
+    pub fn pitch_slider_state(&self) -> &Entity<SliderState> {
+        &self.pitch_slider_state
+    }
+
+    pub fn animation_slider_state(&self) -> &Entity<SliderState> {
+        &self.animation_slider_state
+    }
+
+    pub fn is_animating_yaw(&self) -> bool {
+        self.animating_yaw
+    }
+
+    pub fn is_animating_pitch(&self) -> bool {
+        self.animating_pitch
+    }
+
+    pub fn is_animating_animation(&self) -> bool {
+        self.animating_animation
+    }
+
+    pub fn toggle_yaw_animation(&mut self, cx: &mut Context<Self>) {
+        self.animating_yaw = !self.animating_yaw;
+        self.last_render = Instant::now();
+        cx.notify();
+    }
+
+    pub fn toggle_pitch_animation(&mut self, cx: &mut Context<Self>) {
+        self.animating_pitch = !self.animating_pitch;
+        self.last_render = Instant::now();
+        cx.notify();
+    }
+
+    pub fn toggle_animation(&mut self, cx: &mut Context<Self>) {
+        self.animating_animation = !self.animating_animation;
+        self.last_render = Instant::now();
+        cx.notify();
+    }
+
+    fn on_yaw_changed(
+        &mut self,
+        _: Entity<SliderState>,
+        event: &SliderEvent,
+        cx: &mut Context<Self>,
+    ) {
         let SliderEvent::Change(change) = event else {
             return;
         };
@@ -92,7 +174,12 @@ impl PlayerModelWidget {
         })
     }
 
-    fn on_pitch_changed(&mut self, _: Entity<SliderState>, event: &SliderEvent, cx: &mut Context<Self>) {
+    fn on_pitch_changed(
+        &mut self,
+        _: Entity<SliderState>,
+        event: &SliderEvent,
+        cx: &mut Context<Self>,
+    ) {
         let SliderEvent::Change(change) = event else {
             return;
         };
@@ -103,7 +190,12 @@ impl PlayerModelWidget {
         })
     }
 
-    fn on_animation_changed(&mut self, _: Entity<SliderState>, event: &SliderEvent, cx: &mut Context<Self>) {
+    fn on_animation_changed(
+        &mut self,
+        _: Entity<SliderState>,
+        event: &SliderEvent,
+        cx: &mut Context<Self>,
+    ) {
         let SliderEvent::Change(change) = event else {
             return;
         };
@@ -123,7 +215,7 @@ impl PlayerModelWidget {
         let delta = now - self.last_render;
         self.player_model_state.update(cx, |state, cx| {
             if self.animating_yaw {
-                state.yaw += delta.as_secs_f64()*360.0/8.0;
+                state.yaw += delta.as_secs_f64() * 360.0 / 8.0;
                 state.yaw %= 360.0;
                 if state.yaw < -180.0 {
                     state.yaw += 360.0;
@@ -137,9 +229,9 @@ impl PlayerModelWidget {
             }
             if self.animating_pitch {
                 if self.animating_pitch_positive {
-                    state.pitch += delta.as_secs_f64()*180.0/8.0;
+                    state.pitch += delta.as_secs_f64() * 180.0 / 8.0;
                 } else {
-                    state.pitch -= delta.as_secs_f64()*180.0/8.0;
+                    state.pitch -= delta.as_secs_f64() * 180.0 / 8.0;
                 }
                 if state.pitch > 90.0 {
                     state.pitch = 90.0;
@@ -154,7 +246,7 @@ impl PlayerModelWidget {
                 });
             }
             if self.animating_animation {
-                state.animation += delta.as_secs_f64()/8.0;
+                state.animation += delta.as_secs_f64() / 8.0;
                 state.animation %= 1.0;
                 self.animation_slider_state.update(cx, |slider, cx| {
                     slider.set_value(state.animation as f32, window, cx)
@@ -164,6 +256,76 @@ impl PlayerModelWidget {
 
         self.last_render = now;
         window.request_animation_frame();
+    }
+
+    pub fn render_viewport(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.update_animations(window, cx);
+
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .overflow_hidden()
+            .id("player_model_widget")
+            .child(PlayerModel::new(&self.player_model_state))
+            .cursor_grab()
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|widget, _: &MouseUpEvent, _, _| {
+                    widget.last_drag = None;
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|widget, _: &MouseUpEvent, _, _| {
+                    widget.last_drag = None;
+                }),
+            )
+            .on_drag(RotatingModel, |_, _, _, cx| cx.new(|_| RotatingModel))
+            .on_drag_move(cx.listener({
+                |widget, event: &DragMoveEvent<RotatingModel>, window, cx| {
+                    if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
+                        cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+                    }
+                    if let Some(point) = widget.last_drag {
+                        widget.player_model_state.update(cx, |state, cx| {
+                            state.yaw += (event.event.position.x.to_f64() - point.x.to_f64()) * 0.5;
+                            state.yaw %= 360.0;
+                            if state.yaw < -180.0 {
+                                state.yaw += 360.0;
+                            }
+                            if state.yaw > 180.0 {
+                                state.yaw -= 360.0;
+                            }
+                            state.pitch +=
+                                (event.event.position.y.to_f64() - point.y.to_f64()) * 0.5;
+                            state.pitch = state.pitch.clamp(-90.0, 90.0);
+                            widget.yaw_slider_state.update(cx, |slider, cx| {
+                                slider.set_value(state.yaw as f32, window, cx)
+                            });
+                            widget.pitch_slider_state.update(cx, |slider, cx| {
+                                slider.set_value(state.pitch as f32, window, cx)
+                            });
+                            cx.notify();
+                        });
+                    }
+                    widget.last_drag = Some(event.event.position);
+                }
+            }))
+            .on_scroll_wheel(cx.listener({
+                |widget, event: &ScrollWheelEvent, _, cx| {
+                    App::notify(cx, widget.player_model_state.entity_id());
+                    let delta = match event.delta {
+                        ScrollDelta::Pixels(pixels) => pixels.y.as_f32().signum() as i32,
+                        ScrollDelta::Lines(lines) => lines.y.signum() as i32,
+                    };
+                    let config = InterfaceConfig::get_mut(cx);
+                    config.player_model_zoom = (config.player_model_zoom + delta * 5).clamp(50, 400);
+                }
+            }))
+            .into_any_element()
     }
 }
 
@@ -178,134 +340,107 @@ impl Render for RotatingModel {
 
 impl Render for PlayerModelWidget {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (yaw, pitch) = {
-            let model_state = self.player_model_state.read(cx);
-            (model_state.yaw, model_state.pitch)
-        };
-
-        self.update_animations(window, cx);
+        let (yaw, pitch) = self.yaw_pitch(cx);
 
         v_flex()
             .h_full()
-            .child(v_flex()
-                .size_full()
-                .items_center()
-                .id("player_model_widget")
-                .child(PlayerModel::new(&self.player_model_state))
-                .cursor_grab()
-                .on_mouse_up(MouseButton::Left, cx.listener(|widget, _: &MouseUpEvent, _, _| {
-                    widget.last_drag = None;
-                }))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|widget, _: &MouseUpEvent, _, _| {
-                    widget.last_drag = None;
-                }))
-                .on_drag(RotatingModel, |_, _, _, cx| {
-                    cx.new(|_| RotatingModel)
-                })
-                .on_drag_move(cx.listener({
-                    |widget, event: &DragMoveEvent<RotatingModel>, window, cx| {
-                        if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
-                            cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
-                        }
-                        if let Some(point) = widget.last_drag {
-                            widget.player_model_state.update(cx, |state, cx| {
-                                state.yaw += (event.event.position.x.to_f64() - point.x.to_f64()) * 0.5;
-                                state.yaw %= 360.0;
-                                if state.yaw < -180.0 {
-                                    state.yaw += 360.0;
-                                }
-                                if state.yaw > 180.0 {
-                                    state.yaw -= 360.0;
-                                }
-                                state.pitch += (event.event.position.y.to_f64() - point.y.to_f64()) * 0.5;
-                                state.pitch = state.pitch.clamp(-90.0, 90.0);
-                                widget.yaw_slider_state.update(cx, |slider, cx| {
-                                    slider.set_value(state.yaw as f32, window, cx)
-                                });
-                                widget.pitch_slider_state.update(cx, |slider, cx| {
-                                    slider.set_value(state.pitch as f32, window, cx)
-                                });
-                                cx.notify();
-                            });
-                        }
-                        widget.last_drag = Some(event.event.position);
-                    }
-                }))
-                .on_scroll_wheel(cx.listener({
-                    |widget, event: &ScrollWheelEvent, _, cx| {
-                        App::notify(cx, widget.player_model_state.entity_id());
-                        let delta = match event.delta {
-                            ScrollDelta::Pixels(pixels) => pixels.y.as_f32().signum() as i32,
-                            ScrollDelta::Lines(lines) => lines.y.signum() as i32,
-                        };
-                        let config = InterfaceConfig::get_mut(cx);
-                        config.player_model_zoom = (config.player_model_zoom + delta * 5).clamp(50, 400);
-                    }
-                }))
-            )
+            .child(self.render_viewport(window, cx))
             .child(
                 crate::theme_surfaces::style_card(
                     v_flex().p_4().w_full().gap_1(),
                     cx.theme().radius_lg,
                     cx,
                 )
-                .child(h_flex()
-                    .w_full()
-                    .gap_2()
-                    .pb_2()
-                    .child(Button::new("classic")
-                        .label(t::skins::player_model::classic())
-                        .flex_1()
-                        .selected(self.variant == SkinVariant::Classic)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.variant = SkinVariant::Classic;
-                            this.player_model_state.update(cx, |state, _| {
-                                state.variant = SkinVariant::Classic;
-                            });
-                        })))
-                    .child(Button::new("slim")
-                        .label(t::skins::player_model::slim())
-                        .flex_1()
-                        .selected(self.variant == SkinVariant::Slim)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.variant = SkinVariant::Slim;
-                            this.player_model_state.update(cx, |state, _| {
-                                state.variant = SkinVariant::Slim;
-                            });
-                        }))))
-                .child(v_flex()
-                    .child(h_flex().w_full().justify_between().text_sm()
-                        .child(t::skins::player_model::yaw(yaw as i32))
-                        .child(Button::new("play-yaw").compact().small()
-                            .icon(PandoraIcon::pause_play(self.animating_yaw))
-                            .on_click(cx.listener(|widget, _, _, cx| {
-                                widget.animating_yaw = !widget.animating_yaw;
-                                widget.last_render = Instant::now();
-                                cx.notify();
-                            }))))
-                    .child(Slider::new(&self.yaw_slider_state)))
-                .child(v_flex()
-                    .child(h_flex().w_full().justify_between().text_sm()
-                        .child(t::skins::player_model::pitch(pitch as i32))
-                        .child(Button::new("play-pitch").compact().small()
-                            .icon(PandoraIcon::pause_play(self.animating_pitch))
-                            .on_click(cx.listener(|widget, _, _, cx| {
-                                widget.animating_pitch = !widget.animating_pitch;
-                                widget.last_render = Instant::now();
-                                cx.notify();
-                            }))))
-                    .child(Slider::new(&self.pitch_slider_state)))
-                .child(v_flex()
-                    .child(h_flex().w_full().justify_between().text_sm()
-                        .child(t::skins::player_model::animation())
-                        .child(Button::new("play-anim").compact().small()
-                            .icon(PandoraIcon::pause_play(self.animating_animation))
-                            .on_click(cx.listener(|widget, _, _, cx| {
-                                widget.animating_animation = !widget.animating_animation;
-                                widget.last_render = Instant::now();
-                                cx.notify();
-                            }))))
-                    .child(Slider::new(&self.animation_slider_state)))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .pb_2()
+                        .child(
+                            Button::new("classic")
+                                .label(t::skins::player_model::classic())
+                                .flex_1()
+                                .selected(self.variant == SkinVariant::Classic)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.variant = SkinVariant::Classic;
+                                    this.player_model_state.update(cx, |state, _| {
+                                        state.variant = SkinVariant::Classic;
+                                    });
+                                })),
+                        )
+                        .child(
+                            Button::new("slim")
+                                .label(t::skins::player_model::slim())
+                                .flex_1()
+                                .selected(self.variant == SkinVariant::Slim)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.variant = SkinVariant::Slim;
+                                    this.player_model_state.update(cx, |state, _| {
+                                        state.variant = SkinVariant::Slim;
+                                    });
+                                })),
+                        ),
+                )
+                .child(
+                    v_flex()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .text_sm()
+                                .child(t::skins::player_model::yaw(yaw as i32))
+                                .child(
+                                    Button::new("play-yaw")
+                                        .compact()
+                                        .small()
+                                        .icon(PandoraIcon::pause_play(self.animating_yaw))
+                                        .on_click(cx.listener(|widget, _, _, cx| {
+                                            widget.toggle_yaw_animation(cx);
+                                        })),
+                                ),
+                        )
+                        .child(Slider::new(&self.yaw_slider_state)),
+                )
+                .child(
+                    v_flex()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .text_sm()
+                                .child(t::skins::player_model::pitch(pitch as i32))
+                                .child(
+                                    Button::new("play-pitch")
+                                        .compact()
+                                        .small()
+                                        .icon(PandoraIcon::pause_play(self.animating_pitch))
+                                        .on_click(cx.listener(|widget, _, _, cx| {
+                                            widget.toggle_pitch_animation(cx);
+                                        })),
+                                ),
+                        )
+                        .child(Slider::new(&self.pitch_slider_state)),
+                )
+                .child(
+                    v_flex()
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .justify_between()
+                                .text_sm()
+                                .child(t::skins::player_model::animation())
+                                .child(
+                                    Button::new("play-anim")
+                                        .compact()
+                                        .small()
+                                        .icon(PandoraIcon::pause_play(self.animating_animation))
+                                        .on_click(cx.listener(|widget, _, _, cx| {
+                                            widget.toggle_animation(cx);
+                                        })),
+                                ),
+                        )
+                        .child(Slider::new(&self.animation_slider_state)),
+                ),
             )
     }
 }
