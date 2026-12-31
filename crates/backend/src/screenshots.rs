@@ -109,17 +109,16 @@ fn reveal_path(path: &Path) -> anyhow::Result<()> {
     let parent = path
         .parent()
         .context("Failed to resolve screenshots directory")?;
-    open::that_detached(parent).context("Failed to open screenshots directory")?;
+    std::process::Command::new("xdg-open")
+        .arg(parent)
+        .spawn()
+        .context("Failed to open screenshots directory")?;
     Ok(())
 }
 
 #[cfg(not(any(windows, unix)))]
-fn reveal_path(path: &Path) -> anyhow::Result<()> {
-    let parent = path
-        .parent()
-        .context("Failed to resolve screenshots directory")?;
-    open::that_detached(parent).context("Failed to open screenshots directory")?;
-    Ok(())
+fn reveal_path(_path: &Path) -> anyhow::Result<()> {
+    bail!("Opening screenshots directory is not supported on this platform");
 }
 
 /// Copies the image content of a screenshot to the system clipboard.
